@@ -304,9 +304,16 @@ export async function GET(req: NextRequest) {
     })),
   ];
 
-  // Drop items this user has dismissed.
-  const { data: dis } = await db.from("notif_dismissals").select("notif_key").eq("user_email", user.email);
-  const dismissed = new Set((dis ?? []).map((d) => d.notif_key));
+  // Drop items this user has dismissed. Look up ONLY the keys on screen: the
+  // old "all my dismissals" read hit PostgREST's 1,000-row cap once reps had
+  // dismissed that many (Jesse 1,735 / Jackson 1,638 / Colton 1,118 by 12/3),
+  // so their NEWEST dismissals fell off the end and cleared texts came back.
+  const dismissed = new Set<string>();
+  const keys = allItems.map((i) => i.key);
+  for (let i = 0; i < keys.length; i += 200) {
+    const { data: dis } = await db.from("notif_dismissals").select("notif_key").eq("user_email", user.email).in("notif_key", keys.slice(i, i + 200));
+    for (const d of dis ?? []) dismissed.add(d.notif_key);
+  }
   const items = allItems.filter((i) => !dismissed.has(i.key));
 
   // Badge = what appeared since the last look. Overdue tasks still show in the
@@ -355,6 +362,9 @@ export async function POST(req: NextRequest) {
     await db
       .from("notif_dismissals")
       .upsert(keys.map((k) => ({ user_email: user.email, notif_key: k })), { onConflict: "user_email,notif_key" });
+    // Dismissals only matter inside the notification window; prune the rest
+    // so the table doesn't grow forever (cheap; piggybacks on a dismiss).
+    if (Math.random() < 0.1) await db.from("notif_dismissals").delete().eq("user_email", user.email).lt("dismissed_at", new Date(Date.now() - 45 * 86_400_000).toISOString()).then(() => {}, () => {});
   }
   return NextResponse.json({ ok: true });
 }
