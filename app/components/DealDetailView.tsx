@@ -2420,14 +2420,16 @@ function OpsQuotesSection({ quotes, onChanged }: { quotes: OpsQuote[]; onChanged
   const usd = (c: number | null | undefined) => (c == null ? "—" : `$${Math.round(c / 100).toLocaleString()}`);
   const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [flagging, setFlagging] = useState<string | null>(null); // quote id with the flag note open (no window.prompt — a no-op in the companion)
+  const [flagNote, setFlagNote] = useState("");
   const STAGE: Record<string, string> = { started: "started", sent: "sent", invoice_out: "invoice out", deposit_paid: "deposit paid", paid: "paid in full", additions_owed: "additions owed", expired: "expired", deleted: "deleted", cancelled: "cancelled" };
   const review = async (q: OpsQuote, decision: "approve" | "flag") => {
-    let note: string | null = null;
-    if (decision === "flag") { note = prompt("Who should get the credit, or what's wrong? (sent to admins)") ?? null; if (note === null) return; }
+    const note = decision === "flag" ? flagNote : null;
     setBusy(q.quote_id);
     const r = await fetch("/api/ops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "credit", quoteId: q.quote_id, decision, note }) }).then((x) => x.json()).catch(() => null);
     setBusy(null);
-    if (r?.error) alert(r.error); else onChanged();
+    setFlagging(null); setFlagNote("");
+    if (r?.error) setFlagNote(`Error: ${r.error}`); else onChanged();
   };
   return (
     <div className="card" style={{ marginBottom: 14 }}>
@@ -2454,7 +2456,13 @@ function OpsQuotesSection({ quotes, onChanged }: { quotes: OpsQuote[]; onChanged
                 <div style={{ background: "var(--accent-soft)", borderRadius: 6, padding: "8px 10px", fontSize: 13, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   <span>💰 First payment in. Ops credits the sale to <b>{cr.ops_rep_name ?? cr.ops_rep ?? "no rep"}</b>. Is that right?</span>
                   <button className="btn primary" style={{ padding: "3px 10px", fontSize: 12.5 }} disabled={busy === q.quote_id} onClick={() => review(q, "approve")}>✓ Approve</button>
-                  <button className="btn ghost" style={{ padding: "3px 10px", fontSize: 12.5, color: "var(--crit)" }} disabled={busy === q.quote_id} onClick={() => review(q, "flag")}>🚩 Flag</button>
+                  <button className="btn ghost" style={{ padding: "3px 10px", fontSize: 12.5, color: "var(--crit)" }} disabled={busy === q.quote_id} onClick={() => { setFlagging(flagging === q.quote_id ? null : q.quote_id); setFlagNote(""); }}>🚩 Flag</button>
+                  {flagging === q.quote_id && (
+                    <div style={{ flexBasis: "100%", display: "flex", gap: 6, alignItems: "center" }}>
+                      <input className="vmsel" style={{ flex: 1 }} placeholder="Who should get the credit, or what's wrong? (sent to admins)" value={flagNote} onChange={(e) => setFlagNote(e.target.value)} onKeyDown={(e) => e.key === "Enter" && review(q, "flag")} autoFocus />
+                      <button className="btn primary" style={{ padding: "3px 10px", fontSize: 12.5 }} disabled={busy === q.quote_id} onClick={() => review(q, "flag")}>Send flag</button>
+                    </div>
+                  )}
                 </div>
               )}
               {cr && cr.status !== "pending" && (

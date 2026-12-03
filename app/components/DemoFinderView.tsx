@@ -200,13 +200,14 @@ function OwnerCard({
     if (owner.phone) void newOutboundCall(owner.phone).catch(() => {});
   };
   // Owner asked not to be contacted about demos → off every rep's list.
+  // Inline form, not window.prompt — prompt/confirm are no-ops in the companion.
+  const [optingOut, setOptingOut] = useState(false);
+  const [optReason, setOptReason] = useState("");
   const optOut = async () => {
-    const reason = prompt(`Remove ${owner.name} from the demo list?\nOptional: what did they say? (kept for the record)`);
-    if (reason === null) return;
     const r = await fetch("/api/crm/demo-finder", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: owner.id, op: "optout", optOut: true, reason }),
+      body: JSON.stringify({ id: owner.id, op: "optout", optOut: true, reason: optReason }),
     }).catch(() => null);
     if (r?.ok) onRemoved(); else setNote("Couldn't save — try again");
   };
@@ -286,7 +287,7 @@ function OwnerCard({
               >
                 {willing ? "Unmark" : "⭐ Mark willing"}
               </button>
-              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => void optOut()} title="They don't want to be asked about demos — removes them from everyone's results">
+              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => { setOptingOut((v) => !v); setTexting(false); setEditAddr(false); }} title="They don't want to be asked about demos — removes them from everyone's results">
                 🚫 Don&apos;t contact
               </button>
             </>
@@ -309,6 +310,22 @@ function OwnerCard({
             autoFocus
           />
           <button className="btn primary" style={{ padding: "6px 14px" }} onClick={() => void sendText()} disabled={!msg.trim()}>Send</button>
+        </div>
+      )}
+      {optingOut && (
+        <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center", flexWrap: "wrap", background: "var(--surface-2)", borderRadius: 8, padding: 8 }}>
+          <span style={{ fontSize: 13 }}>Remove <b>{owner.name}</b> from the demo list?</span>
+          <input
+            className="vmsel"
+            style={{ flex: 1, minWidth: 180 }}
+            placeholder="What did they say? (optional)"
+            value={optReason}
+            onChange={(e) => setOptReason(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void optOut()}
+            autoFocus
+          />
+          <button className="btn primary" style={{ padding: "6px 12px", fontSize: 13, background: "var(--crit)", borderColor: "var(--crit)" }} onClick={() => void optOut()}>Remove</button>
+          <button className="btn ghost" style={{ padding: "6px 10px", fontSize: 13 }} onClick={() => setOptingOut(false)}>Cancel</button>
         </div>
       )}
       {editAddr && (
