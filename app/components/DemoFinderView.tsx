@@ -22,6 +22,10 @@ interface Owner {
   version: "v1" | "v2" | "both";
   truck?: string | null;
   willing: boolean;
+  optedOut?: boolean;
+  optedOutAt?: string | null;
+  optedOutBy?: string | null;
+  optedOutReason?: string | null;
   orderName: string | null;
   orderAt: string | null;
   items: { sku: string | null; title: string | null; qty: number }[];
@@ -43,12 +47,13 @@ const VERSION_BADGE: Record<string, { label: string; color: string }> = {
   both: { label: "V1+V2", color: "#9a7be0" },
 };
 
-export function DemoFinderView() {
+export function DemoFinderView({ isAdmin = false }: { isAdmin?: boolean }) {
   const [zip, setZip] = useState("");
   const [name, setName] = useState(""); // name / email / city / truck lookup — works with or without a zip
   const [radius, setRadius] = useState(150);
   const [version, setVersion] = useState<"all" | "v1" | "v2">("all");
   const [willingOnly, setWillingOnly] = useState(false);
+  const [showOptedOut, setShowOptedOut] = useState(false); // admin: review / undo "don't contact" marks
   const [owners, setOwners] = useState<Owner[] | null>(null);
   const [origin, setOrigin] = useState<[number, number] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -67,6 +72,7 @@ export function DemoFinderView() {
     if (name.trim()) qs.set("q", name.trim());
     if (version !== "all") qs.set("version", version);
     if (willingOnly) qs.set("willing", "1");
+    if (showOptedOut) qs.set("optedOut", "1");
     const r = await fetch(`/api/crm/demo-finder?${qs}`).catch(() => null);
     setLoading(false);
     if (!r?.ok) {
@@ -85,7 +91,8 @@ export function DemoFinderView() {
       <div className="viewhead"><h1>🏕 Demo Finder</h1></div>
       <p className="viewsub">
         Find camper owners near your prospect who might host or show a demo. When an owner agrees, mark them
-        willing — they&apos;ll show as warm for next time.
+        willing — they&apos;ll show as warm for next time. If an owner says they don&apos;t want to be asked about demos, use
+        <b> 🚫 Don&apos;t contact</b> and they&apos;ll drop off everyone&apos;s results for good.
       </p>
 
       <div className="card" style={{ padding: "14px 16px", marginBottom: 16, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -118,6 +125,12 @@ export function DemoFinderView() {
           <input type="checkbox" checked={willingOnly} onChange={(e) => setWillingOnly(e.target.checked)} />
           ⭐ Willing only
         </label>
+        {isAdmin && (
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 13.5, cursor: "pointer", color: "var(--text-3)" }} title="Admin: list the owners who asked not to be contacted about demos (to review or undo)">
+            <input type="checkbox" checked={showOptedOut} onChange={(e) => setShowOptedOut(e.target.checked)} />
+            🚫 Opted out only
+          </label>
+        )}
         <button className="btn primary" onClick={() => void search()} disabled={loading}>
           {loading ? "Searching…" : "Find owners"}
         </button>
@@ -134,6 +147,8 @@ export function DemoFinderView() {
             key={o.id}
             owner={o}
             origin={origin}
+            isAdmin={isAdmin}
+            onRemoved={() => setOwners((prev) => (prev ?? []).filter((x) => x.id !== o.id))}
             onAddr={(city, state, zip, m) =>
               setOwners((prev) =>
                 (prev ?? [])
@@ -151,11 +166,15 @@ export function DemoFinderView() {
 function OwnerCard({
   owner,
   origin,
+  isAdmin,
   onAddr,
+  onRemoved,
 }: {
   owner: Owner;
   origin: [number, number] | null;
+  isAdmin: boolean;
   onAddr: (city: string, state: string, zip: string, m: number | null) => void;
+  onRemoved: () => void;
 }) {
   const [willing, setWilling] = useState(owner.willing);
   const [open, setOpen] = useState(false);
@@ -179,6 +198,25 @@ function OwnerCard({
   };
   const call = () => {
     if (owner.phone) void newOutboundCall(owner.phone).catch(() => {});
+  };
+  // Owner asked not to be contacted about demos → off every rep's list.
+  const optOut = async () => {
+    const reason = prompt(`Remove ${owner.name} from the demo list?\nOptional: what did they say? (kept for the record)`);
+    if (reason === null) return;
+    const r = await fetch("/api/crm/demo-finder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: owner.id, op: "optout", optOut: true, reason }),
+    }).catch(() => null);
+    if (r?.ok) onRemoved(); else setNote("Couldn't save — try again");
+  };
+  const undoOptOut = async () => {
+    const r = await fetch("/api/crm/demo-finder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: owner.id, op: "optout", optOut: false }),
+    }).catch(() => null);
+    if (r?.ok) onRemoved(); else setNote("Couldn't undo — admin only");
   };
   const sendText = async () => {
     if (!owner.phone || !msg.trim()) return;
@@ -215,6 +253,11 @@ function OwnerCard({
         <span style={{ fontSize: 11.5, fontWeight: 700, color: "#fff", background: badge.color, borderRadius: 5, padding: "1px 7px" }}>{badge.label}</span>
         {owner.truck && <span style={{ fontSize: 12.5, color: "var(--text-2)", border: "1px solid var(--border-soft)", borderRadius: 5, padding: "1px 7px" }} title="Truck the camper is on (from the order)">🛻 {owner.truck}</span>}
         {willing && <span style={{ fontSize: 12, color: "var(--good, #3aa76d)", fontWeight: 700 }}>⭐ Willing</span>}
+        {owner.optedOut && (
+          <span style={{ fontSize: 12, color: "var(--crit)", fontWeight: 700 }} title={owner.optedOutReason ?? undefined}>
+            🚫 Don&apos;t contact about demos{owner.optedOutBy ? ` · ${owner.optedOutBy.split("@")[0]}` : ""}{owner.optedOutAt ? ` · ${new Date(owner.optedOutAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}{owner.optedOutReason ? ` — “${owner.optedOutReason}”` : ""}
+          </span>
+        )}
         <span style={{ fontSize: 13, color: "var(--text-2)" }}>
           {owner.city}{owner.state ? `, ${owner.state}` : ""}{owner.miles != null && <> · <b>{owner.miles} mi</b></>}
         </span>
@@ -228,13 +271,26 @@ function OwnerCard({
           <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setOpen((v) => !v)}>
             {open ? "Hide order" : "View order"}
           </button>
-          <button
-            className={`btn ${willing ? "" : "primary"}`}
-            style={{ padding: "4px 12px", fontSize: 13 }}
-            onClick={() => void toggleWilling()}
-          >
-            {willing ? "Unmark" : "⭐ Mark willing"}
-          </button>
+          {owner.optedOut ? (
+            isAdmin && (
+              <button className="btn ghost" style={{ padding: "4px 12px", fontSize: 13 }} onClick={() => void undoOptOut()} title="Put them back on the demo list">
+                ↩ Allow demo contact
+              </button>
+            )
+          ) : (
+            <>
+              <button
+                className={`btn ${willing ? "" : "primary"}`}
+                style={{ padding: "4px 12px", fontSize: 13 }}
+                onClick={() => void toggleWilling()}
+              >
+                {willing ? "Unmark" : "⭐ Mark willing"}
+              </button>
+              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => void optOut()} title="They don't want to be asked about demos — removes them from everyone's results">
+                🚫 Don&apos;t contact
+              </button>
+            </>
+          )}
         </span>
       </div>
       <div style={{ fontSize: 12.5, color: "var(--text-3)", marginTop: 3 }}>

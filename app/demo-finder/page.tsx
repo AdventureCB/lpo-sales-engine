@@ -10,7 +10,7 @@ export default async function DemoFinderPage() {
   if (!user) redirect("/login");
   return (
     <AppShell active="/demo-finder" user={{ name: user.repName ?? user.email, role: user.role }}>
-      <DemoFinderView />
+      <DemoFinderView isAdmin={user.role === "admin"} />
     </AppShell>
   );
 }

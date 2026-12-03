@@ -15,13 +15,15 @@ export async function GET(req: NextRequest) {
   const radius = Math.min(Math.max(Number(p.get("radius") ?? 150) || 150, 10), 1000);
   const version = p.get("version"); // v1 | v2 | (all)
   const willingOnly = p.get("willing") === "1";
+  const showOptedOut = p.get("optedOut") === "1" && user.role === "admin"; // admins can review / undo opt-outs
   const q = (p.get("q") ?? "").trim().toLowerCase();
 
-  const SELECT = "id, name, email, phone, city, state, zip, lat, lng, version, camper_order_name, camper_order_at, order_line_items, contact_id, willing_to_demo, willing_at, shopify_customer_id, truck";
+  const SELECT = "id, name, email, phone, city, state, zip, lat, lng, version, camper_order_name, camper_order_at, order_line_items, contact_id, willing_to_demo, willing_at, shopify_customer_id, truck, demo_opt_out, demo_opt_out_at, demo_opt_out_by, demo_opt_out_reason";
   const shape = (o: any, origin: [number, number] | null) => ({
     id: o.id, name: o.name, email: o.email, phone: o.phone, city: o.city, state: o.state, zip: o.zip,
     miles: origin && o.lat != null ? Math.round(milesBetween(origin, [o.lat, o.lng])) : null,
     version: o.version, truck: o.truck ?? null, willing: o.willing_to_demo, willingAt: o.willing_at,
+    optedOut: !!o.demo_opt_out, optedOutAt: o.demo_opt_out_at, optedOutBy: o.demo_opt_out_by, optedOutReason: o.demo_opt_out_reason,
     orderName: o.camper_order_name, orderAt: o.camper_order_at, items: o.order_line_items ?? [], contactId: o.contact_id,
     shopifyUrl: o.shopify_customer_id ? `https://admin.shopify.com/store/lone-peak-overland/customers/${String(o.shopify_customer_id).replace(/\D/g, "")}` : null,
   });
@@ -35,6 +37,7 @@ export async function GET(req: NextRequest) {
       .order("camper_order_at", { ascending: false }).limit(100);
     if (version === "v1" || version === "v2") lookup = lookup.in("version", version === "v1" ? ["v1", "both"] : ["v2", "both"]);
     if (willingOnly) lookup = lookup.eq("willing_to_demo", true);
+    lookup = lookup.eq("demo_opt_out", showOptedOut);
     const { data, error } = await lookup;
     if (error) return NextResponse.json({ error: "db error" }, { status: 500 });
     return NextResponse.json({ origin: null, radius: null, count: data?.length ?? 0, owners: (data ?? []).map((o: any) => shape(o, null)) });
@@ -59,6 +62,8 @@ export async function GET(req: NextRequest) {
     .limit(1000);
   if (version === "v1" || version === "v2") query = query.in("version", version === "v1" ? ["v1", "both"] : ["v2", "both"]);
   if (willingOnly) query = query.eq("willing_to_demo", true);
+  // Owners who asked not to be contacted about demos never show to reps.
+  query = query.eq("demo_opt_out", showOptedOut);
 
   const { data, error } = await query;
   if (error) return NextResponse.json({ error: "db error" }, { status: 500 });
@@ -74,11 +79,11 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ origin: { zip, lat: origin[0], lng: origin[1] }, radius, count: owners.length, owners });
 }
 
-/** Mark an owner willing / not-willing to demo. */
+/** Mark an owner willing / not-willing to demo, opt them out of demo contact, or fix their address. */
 export async function POST(req: NextRequest) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  let body: { id?: string; op?: string; willing?: boolean; note?: string; city?: string; state?: string; zip?: string };
+  let body: { id?: string; op?: string; willing?: boolean; note?: string; city?: string; state?: string; zip?: string; optOut?: boolean; reason?: string };
   try {
     body = await req.json();
   } catch {
@@ -106,6 +111,21 @@ export async function POST(req: NextRequest) {
       })
       .eq("id", body.id);
     return NextResponse.json({ ok: !error, lat: coords[0], lng: coords[1], zip: z });
+  }
+
+  // "Don't contact about demos": drops them from every rep's results. Undo is
+  // admin-only (the owner asked; a rep shouldn't be able to put them back).
+  if (body.op === "optout") {
+    const on = body.optOut !== false;
+    if (!on && user.role !== "admin") return NextResponse.json({ error: "Only an admin can put someone back on the demo list." }, { status: 403 });
+    const { error } = await db.from("camper_owners").update({
+      demo_opt_out: on,
+      demo_opt_out_at: on ? new Date().toISOString() : null,
+      demo_opt_out_by: on ? user.email : null,
+      demo_opt_out_reason: on ? (body.reason ?? "").trim().slice(0, 300) || null : null,
+      ...(on ? { willing_to_demo: false, willing_at: null, willing_by: null } : {}),
+    }).eq("id", body.id);
+    return NextResponse.json({ ok: !error });
   }
 
   const patch: Record<string, unknown> = {
