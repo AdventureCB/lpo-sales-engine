@@ -37,6 +37,7 @@ interface ScoreboardData {
           rate: string;
           confs: number;
           confCalls?: number;
+          deps?: number;
           confTalk: string;
           comm: string;
         }
@@ -64,7 +65,7 @@ const TILE_LABELS: [keyof ScoreboardData["ranges"][string]["tiles"][string], str
   ["avgTalk", "Avg talk/conv"],
   ["rate", "Connect rate"],
   ["confs", "Confirmed deals"],
-  ["comm", "Commission MTD"],
+  ["deps", "Deposits MTD"],
 ];
 
 export function ScoreboardView({ me }: { me?: { role: string; pipedriveUserId: number | null } | null }) {

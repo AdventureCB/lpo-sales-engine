@@ -53,10 +53,11 @@ export async function GET(req: NextRequest) {
   let calls: any[], messages: any[];
   const [repsRes, journeysRes] = await Promise.all([
     scoreboardReps(db).then((reps) => ({ data: reps, error: null as any })),
+    // Deposits MTD + (legacy) commission: journeys with a deposit this month.
     db
       .from("sales_journeys")
-      .select("rep_id, state, confirmed_at, commission_amount_cents")
-      .not("confirmed_at", "is", null),
+      .select("rep_id, state, confirmed_at, deposit_started_at, commission_amount_cents")
+      .or(`confirmed_at.not.is.null,deposit_started_at.gte.${new Date(Date.now() - 45 * 86_400_000).toISOString()}`),
   ]);
   try {
     [calls, messages] = await Promise.all([

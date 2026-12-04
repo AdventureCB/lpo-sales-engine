@@ -29,6 +29,7 @@ export interface MessageRow {
 }
 
 export interface JourneyRow {
+  deposit_started_at?: string | null;
   rep_id: string | null;
   state: string;
   confirmed_at: string | null;
@@ -207,6 +208,14 @@ export function buildScoreboard(
     t.won++;
   }
 
+  // Deposits MTD (Kyle 12/4, replaces Commission MTD): journeys whose deposit
+  // landed this month, credited to the journey's rep. Same figure on every range.
+  const depositsMtd = new Map<string, number>();
+  for (const j of journeys) {
+    if (!j.rep_id || !j.deposit_started_at) continue;
+    if (dayInfo(new Date(j.deposit_started_at), timeZone).date.slice(0, 7) !== monthPrefix) continue;
+    depositsMtd.set(j.rep_id, (depositsMtd.get(j.rep_id) ?? 0) + 1);
+  }
   // Commission MTD is the same figure on every range (tile is labeled MTD).
   const commMtdCents = new Map<string, number>();
   for (const j of journeys) {
@@ -267,6 +276,7 @@ export function buildScoreboard(
         confCalls: total.conf,
         confTalk: formatTalk(total.confTalkS),
         comm: `$${Math.round((commMtdCents.get(rep.id) ?? 0) / 100)}`,
+        deps: depositsMtd.get(rep.id) ?? 0,
       };
     }
     return { sub, dials, conv, tiles };
