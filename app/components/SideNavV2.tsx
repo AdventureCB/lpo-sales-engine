@@ -22,6 +22,9 @@ interface Item { label: string; href: string; icon: string; adminOnly?: boolean;
 interface Group { key: string; title: string; items: Item[]; adminOnly?: boolean; collapsedByDefault?: boolean }
 
 const GROUPS: Group[] = [
+  { key: "dashboard", title: "Dashboard", items: [
+    { label: "Scoreboard", href: "/scoreboard", icon: "trophy" },
+  ] },
   { key: "today", title: "Today", items: [
     { label: "Dialer", href: "/dialer", icon: "phone" },
     { label: "Texts", href: "/texts", icon: "message" },
@@ -31,7 +34,6 @@ const GROUPS: Group[] = [
     { label: "Email List", href: "/email-list", icon: "mail" },
     { label: "Calendar", href: "/calendar", icon: "calendar" },
     { label: "Outbox", href: "/outbox", icon: "send" },
-    { label: "Scoreboard", href: "/scoreboard", icon: "trophy" },
   ] },
   { key: "pipeline", title: "Pipeline", items: [
     { label: "CRM", href: "/crm", icon: "contacts" },
