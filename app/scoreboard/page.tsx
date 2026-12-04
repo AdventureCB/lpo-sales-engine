@@ -11,7 +11,7 @@ export default async function ScoreboardPage() {
       active="/scoreboard"
       user={user ? { name: user.repName ?? user.email, role: user.role } : null}
     >
-      <ScoreboardView />
+      <ScoreboardView me={user ? { role: user.role, pipedriveUserId: user.pipedriveUserId ?? null } : null} />
     </AppShell>
   );
 }

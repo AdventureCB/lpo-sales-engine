@@ -68,9 +68,12 @@ export async function GET(req: NextRequest) {
           .order("started_at")
           .range(from, to)
       ),
+      // Texts: sms_messages holds every provider (message_events was the
+      // Quo-era metrics table and went quiet when texting moved to Telnyx —
+      // the tiles read zero for months, Kyle 12/4).
       fetchAllPages((from, to) =>
         db
-          .from("message_events")
+          .from("sms_messages")
           .select("rep_id, direction, sent_at")
           .gte("sent_at", since)
           .order("sent_at")

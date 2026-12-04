@@ -156,7 +156,7 @@ function weeklyAverages(
 }
 
 export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }) {
-  const [data, setData] = useState<{ dialsTalk: DialsTalkRow[]; smsRate: SmsRateRow[]; leaders: LeaderRow[]; journeyTalk: JourneyTalkRow[] } | null>(null);
+  const [data, setData] = useState<{ reps?: string[]; dialsTalk: DialsTalkRow[]; smsRate: SmsRateRow[]; leaders: LeaderRow[]; journeyTalk: JourneyTalkRow[] } | null>(null);
   const [eng, setEng] = useState<{
     dates: string[];
     toolLabels: Record<string, { label: string; emoji: string }>;
@@ -196,7 +196,9 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
   if (error) return <div className="viewsub">Couldn’t load analytics: {error}</div>;
   if (!data) return <div className="viewsub">Loading analytics…</div>;
 
-  const reps = [...new Set(data.dialsTalk.map((r) => r.rep))];
+  // Current sales reps only (server-decided): deleted users and admins never appear.
+  const allowed = new Set(data.reps ?? []);
+  const reps = (data.reps?.length ? data.reps : [...new Set(data.dialsTalk.map((r) => r.rep))]).filter((r) => !data.reps?.length || allowed.has(r));
   const colorFor = (rep: string, i: number) => SERIES_COLORS[repKey(rep)] ?? FALLBACK_COLORS[i % FALLBACK_COLORS.length];
 
   // ── Scatter: dials vs talk minutes, one point per rep-day ────────────────
@@ -218,10 +220,22 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
     .join(" · ");
 
   // ── SMS response rate: weekly % per rep ──────────────────────────────────
-  const weeks = [...new Set(data.smsRate.map((r) => r.week))].sort();
-  const smsReps = [...new Set(data.smsRate.map((r) => r.rep))];
-  const wx = (i: number) => padL + (weeks.length < 2 ? plotW / 2 : (i / (weeks.length - 1)) * plotW);
-  const ry = (pct: number) => padT + plotH - (pct / 100) * plotH;
+  // Readable version (Kyle 12/4): one row per rep — 30-day rate with the
+  // counts behind it, and the last 8 weeks as small bars — instead of
+  // crossing lines. Team row = everyone, including unassigned lines.
+  const weeks = [...new Set(data.smsRate.map((r) => r.week))].sort().slice(-8);
+  const smsReps = reps.filter((rep) => data.smsRate.some((r) => r.rep === rep));
+  const cutoff30 = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  const smsTotals = (rep: string | null) => {
+    const rows = data.smsRate.filter((r) => (rep ? r.rep === rep : true) && r.week >= cutoff30);
+    const out = rows.reduce((a, r) => a + r.outbound, 0), rp = rows.reduce((a, r) => a + r.replied, 0);
+    return { out, replied: rp, pct: out ? Math.round((100 * rp) / out) : null };
+  };
+  const smsWeekly = (rep: string | null) => weeks.map((w) => {
+    const rows = data.smsRate.filter((r) => r.week === w && (rep ? r.rep === rep : true));
+    const out = rows.reduce((a, r) => a + r.outbound, 0), rp = rows.reduce((a, r) => a + r.replied, 0);
+    return { week: w, out, replied: rp, pct: out ? Math.round((100 * rp) / out) : null };
+  });
 
   const leadersByRep = new Map<string, LeaderRow[]>();
   for (const l of data.leaders) {
@@ -230,7 +244,7 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
 
   // Talk investment per sale: per-rep lifetime averages + weekly trends.
   const jt = data.journeyTalk ?? [];
-  const talkReps = [...new Set(jt.map((r) => r.rep))].sort((a, b) => {
+  const talkReps = [...new Set(jt.map((r) => r.rep))].filter((r) => !data.reps?.length || allowed.has(r)).sort((a, b) => {
     const ia = reps.indexOf(a), ib = reps.indexOf(b);
     return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.localeCompare(b);
   });
@@ -238,12 +252,6 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
     const vals = jt.filter((r) => r.rep === rep).map(pick).filter((v) => v > 0);
     return vals.length ? { avgS: vals.reduce((a, b) => a + b, 0) / vals.length, n: vals.length } : null;
   };
-  const depTrend = weeklyAverages(jt, (r) => r.depositAt, (r) => r.toDepositS);
-  const confTrend = weeklyAverages(
-    jt.filter((r) => r.confirmedAt),
-    (r) => r.confirmedAt,
-    (r) => r.toConfirmS
-  );
 
   return (
     <>
@@ -305,71 +313,46 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
 
         <div className="card chart-card">
           <h3>Text response rate</h3>
-          <div className="sub">% of outbound texts answered within 48h, by week</div>
-          {weeks.length === 0 ? (
-            <div style={{ fontSize: 14, color: "var(--text-3)", padding: "24px 0" }}>
-              Tracking starts now — texts sent from today on are paired with replies.
-            </div>
+          <div className="sub">Share of outbound texts that got a reply within 48 hours · last 30 days, with the last {weeks.length} weeks as bars</div>
+          {data.smsRate.length === 0 ? (
+            <div style={{ fontSize: 14, color: "var(--text-3)", padding: "24px 0" }}>No texts in the window yet.</div>
           ) : (
-            <>
-              <div className="legend">
-                {smsReps.map((rep, i) => (
-                  <span key={rep}>
-                    <span className="sw" style={{ background: colorFor(rep, i) }} />
-                    {rep.split(" ")[0]}
-                  </span>
-                ))}
-              </div>
-              <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
-                {[0, 1, 2].map((g) => {
-                  const y = padT + plotH - (plotH * g) / 2;
+            <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
+              <thead>
+                <tr>
+                  {["Rep", "Sent", "Replied", "Rate", `Weekly (${weeks.length} wks)`].map((h, i) => (
+                    <th key={h} style={{ textAlign: i === 0 || i === 4 ? "left" : "right", fontSize: 11.5, color: "var(--text-3)", fontWeight: 600, padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {[...smsReps.map((r) => ({ rep: r as string | null, label: r.split(" ")[0], color: colorFor(r, reps.indexOf(r)) })), { rep: null as string | null, label: "Team", color: "var(--text-3)" }].map(({ rep, label, color }) => {
+                  const t = smsTotals(rep);
+                  const wk = smsWeekly(rep);
+                  const td: React.CSSProperties = { padding: "6px 6px", borderBottom: "1px solid var(--border-soft)", fontSize: 13.5, fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap" };
                   return (
-                    <g key={g}>
-                      <line x1={padL} x2={W - padR} y1={y} y2={y} stroke={g === 0 ? "#3a3530" : "#2b2724"} strokeWidth={1} />
-                      <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={10.5} fill="#7d766c">
-                        {g * 50}%
-                      </text>
-                    </g>
+                    <tr key={label} style={rep ? undefined : { color: "var(--text-2)" }}>
+                      <td style={{ ...td, textAlign: "left" }}><span className="sw" style={{ background: color, marginRight: 6 }} />{rep ? <b>{label}</b> : <i>Team</i>}</td>
+                      <td style={td}>{t.out}</td>
+                      <td style={td}>{t.replied}</td>
+                      <td style={{ ...td, fontWeight: 800, fontSize: 16, color: t.pct == null ? "var(--text-3)" : t.pct >= 50 ? "var(--good)" : t.pct < 30 ? "var(--crit)" : undefined }}>{t.pct == null ? "—" : `${t.pct}%`}</td>
+                      <td style={{ ...td, textAlign: "left" }}>
+                        <div style={{ display: "flex", gap: 3, alignItems: "flex-end", height: 28 }}>
+                          {wk.map((w) => (
+                            <div
+                              key={w.week}
+                              onMouseMove={(e) => onHover({ x: e.clientX, y: e.clientY, html: `${label} · wk of ${fmtDay(w.week)}<br><b>${w.replied}/${w.out}</b> replied${w.pct == null ? "" : ` · <b>${w.pct}%</b>`}` })}
+                              onMouseLeave={() => onHover(null)}
+                              style={{ width: 14, height: Math.max(2, Math.round(((w.pct ?? 0) / 100) * 28)), background: w.out ? color : "var(--border-soft)", borderRadius: 2, opacity: w.out ? 0.9 : 0.5 }}
+                            />
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
-                {weeks.map((w, i) => (
-                  <text key={w} x={wx(i)} y={H - 8} textAnchor="middle" fontSize={10.5} fill="#7d766c">
-                    {fmtDay(w)}
-                  </text>
-                ))}
-                {smsReps.map((rep, ri) => {
-                  const rows = weeks.map((w) => data.smsRate.find((r) => r.week === w && r.rep === rep));
-                  const pts = rows
-                    .map((row, i) => (row && row.outbound > 0 ? { i, row, pct: (100 * row.replied) / row.outbound } : null))
-                    .filter(Boolean) as { i: number; row: SmsRateRow; pct: number }[];
-                  const path = pts.map((p, j) => `${j === 0 ? "M" : "L"}${wx(p.i)},${ry(p.pct)}`).join(" ");
-                  return (
-                    <g key={rep}>
-                      {pts.length > 1 && <path d={path} fill="none" stroke={colorFor(rep, ri)} strokeWidth={2} />}
-                      {pts.map((p) => (
-                        <circle
-                          key={p.i}
-                          cx={wx(p.i)}
-                          cy={ry(p.pct)}
-                          r={4.5}
-                          fill={colorFor(rep, ri)}
-                          stroke="var(--surface-1)"
-                          strokeWidth={2}
-                          onMouseMove={(e) =>
-                            onHover({
-                              x: e.clientX,
-                              y: e.clientY,
-                              html: `${rep.split(" ")[0]} · wk of ${fmtDay(p.row.week)}<br><b>${p.row.replied}/${p.row.outbound}</b> replied · <b>${Math.round(p.pct)}%</b>`,
-                            })
-                          }
-                          onMouseLeave={() => onHover(null)}
-                        />
-                      ))}
-                    </g>
-                  );
-                })}
-              </svg>
-            </>
+              </tbody>
+            </table>
           )}
         </div>
       </div>
@@ -408,49 +391,6 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
           </div>
         )}
       </div>
-
-      {jt.length > 0 && (
-        <div className="charts" style={{ marginTop: 18 }}>
-          <div className="card chart-card">
-            <h3>Talk → deposit over time</h3>
-            <div className="sub">Weekly average conversation time before the deposit, by deposit week</div>
-            <div className="legend">
-              {talkReps.map((rep, i) => (
-                <span key={rep}>
-                  <span className="sw" style={{ background: colorFor(rep, reps.indexOf(rep) === -1 ? i : reps.indexOf(rep)) }} />
-                  {rep.split(" ")[0]}
-                </span>
-              ))}
-            </div>
-            <TrendChart
-              points={depTrend}
-              repsOrder={talkReps}
-              colorFor={(rep, i) => colorFor(rep, reps.indexOf(rep) === -1 ? i : reps.indexOf(rep))}
-              onHover={onHover}
-              label="talk → deposit"
-            />
-          </div>
-          <div className="card chart-card">
-            <h3>Talk → confirmation over time</h3>
-            <div className="sub">Weekly average from deposit to confirmed build, by confirmation week</div>
-            <div className="legend">
-              {talkReps.map((rep, i) => (
-                <span key={rep}>
-                  <span className="sw" style={{ background: colorFor(rep, reps.indexOf(rep) === -1 ? i : reps.indexOf(rep)) }} />
-                  {rep.split(" ")[0]}
-                </span>
-              ))}
-            </div>
-            <TrendChart
-              points={confTrend}
-              repsOrder={talkReps}
-              colorFor={(rep, i) => colorFor(rep, reps.indexOf(rep) === -1 ? i : reps.indexOf(rep))}
-              onHover={onHover}
-              label="talk → confirmation"
-            />
-          </div>
-        </div>
-      )}
 
       <div className="card" style={{ marginTop: 18 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

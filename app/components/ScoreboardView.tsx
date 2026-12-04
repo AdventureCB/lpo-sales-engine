@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { GroupedBarChart, type Series } from "./GroupedBarChart";
 import { ScoreboardAnalytics } from "./ScoreboardAnalytics";
+import { LeadHandlingSection } from "./LeadHandlingSection";
+import { useRoster } from "./useRoster";
 
 // Fixed categorical assignment (never cycled): Parker rust, Jackson blue —
 // the CVD-validated pair from the prototype. Extra reps get the fallbacks.
@@ -64,8 +66,10 @@ const TILE_LABELS: [keyof ScoreboardData["ranges"][string]["tiles"][string], str
   ["comm", "Commission MTD"],
 ];
 
-export function ScoreboardView() {
+export function ScoreboardView({ me }: { me?: { role: string; pipedriveUserId: number | null } | null }) {
   const [data, setData] = useState<ScoreboardData | null>(null);
+  const roster = useRoster();
+  const isAdmin = me?.role === "admin";
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState("week");
   const [tip, setTip] = useState<{ x: number; y: number; html: string } | null>(null);
@@ -130,7 +134,7 @@ export function ScoreboardView() {
   return (
     <>
       <h2 className="viewtitle">Team scoreboard</h2>
-      <div className="viewsub">Outbound activity from Quo · conversions from Pipedrive + Shopify journeys</div>
+      <div className="viewsub">Calls and texts from the phone system · confirmations and commission from sales journeys</div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div className="range-toggle" style={{ marginBottom: 0 }}>
           {RANGE_LABELS.map(([key, label]) => (
@@ -202,6 +206,18 @@ export function ScoreboardView() {
           </div>
         );
       })}
+
+      {/* Lead handling (Kyle 12/4): each rep sees only their own; admins can pick. */}
+      {(isAdmin || me?.pipedriveUserId != null) && (
+        <LeadHandlingSection
+          title={isAdmin ? "Lead handling by source" : "Your lead handling by source"}
+          intro={isAdmin ? "Leads created in the range (open, won and lost): attempted, contacted, or never touched, per source." : "Leads assigned to you that were created in the range: which ones you attempted, which you reached, and which are still untouched, per source."}
+          status="all"
+          roster={isAdmin ? roster.active : undefined}
+          excludeHotlist={false}
+          apiPath="/api/scoreboard/handling"
+        />
+      )}
 
       <div className="charts">
         <div className="card chart-card">
