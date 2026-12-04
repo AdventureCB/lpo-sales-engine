@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { scoreboardReps } from "@/lib/scoreboard-reps";
 import { getSessionUser } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -34,6 +35,9 @@ export async function GET() {
 
   // Per-journey talk investment, flattened for the trend charts.
   const repName = new Map((reps.data ?? []).map((r) => [r.id, r.name]));
+  // Only current sales reps appear (deleted users and admins drop out — Kyle 12/4).
+  const shown = new Set((await scoreboardReps(db)).map((r) => r.name));
+  const onlyShown = <T extends { rep: string | null }>(rows: T[] | null | undefined) => (rows ?? []).filter((r) => r.rep != null && shown.has(r.rep));
   const talkById = new Map(
     (journeyTalk.data ?? []).map((t: any) => [t.journey_id as string, t])
   );
@@ -52,9 +56,9 @@ export async function GET() {
     .filter((r) => r.rep && (r.toDepositS > 0 || r.toConfirmS > 0));
 
   return NextResponse.json({
-    dialsTalk: dialsTalk.data ?? [],
-    smsRate: smsRate.data ?? [],
-    leaders: leaders.data ?? [],
+    dialsTalk: onlyShown(dialsTalk.data as any[]),
+    smsRate: onlyShown(smsRate.data as any[]),
+    leaders: onlyShown(leaders.data as any[]),
     journeyTalk: journeyTalkRows,
   });
 }

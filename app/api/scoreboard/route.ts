@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
+import { scoreboardReps } from "@/lib/scoreboard-reps";
 import { buildScoreboard } from "@/lib/scoreboard";
 import { envOptional } from "@/lib/env";
 
@@ -51,7 +52,7 @@ export async function GET(req: NextRequest) {
 
   let calls: any[], messages: any[];
   const [repsRes, journeysRes] = await Promise.all([
-    db.from("reps").select("id, name").eq("active", true).order("sort_order"),
+    scoreboardReps(db).then((reps) => ({ data: reps, error: null as any })),
     db
       .from("sales_journeys")
       .select("rep_id, state, confirmed_at, commission_amount_cents")

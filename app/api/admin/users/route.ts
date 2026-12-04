@@ -202,6 +202,9 @@ export async function POST(req: NextRequest) {
   if (body.op === "delete") {
     if (isSelf) return NextResponse.json({ error: "you can't delete yourself" }, { status: 400 });
     if (targetRep) await db.from("reps").update({ active: false }).eq("id", targetRep.id);
+    // Rep rows linked only by email (older accounts) must go inactive too, or
+    // the deleted person lingers on lists that key off reps.active.
+    else if (target.email) await db.from("reps").update({ active: false }).ilike("email", target.email);
     await setPools(false);
     const { error } = await db.auth.admin.deleteUser(target.id); // app_users cascades
     if (error) return NextResponse.json({ error: `auth: ${error.message}` }, { status: 400 });
