@@ -91,6 +91,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "db error" }, { status: 500 });
   }
 
+  // Confirmed deals in the window → the owning rep (owner_pipedrive_id → reps).
+  const repIds = (repsRes.data ?? []).map((r: any) => r.id);
+  const [{ data: repPd }, { data: wonDeals }] = await Promise.all([
+    db.from("reps").select("id, pipedrive_user_id").in("id", repIds),
+    db.from("crm_deals").select("owner_pipedrive_id, won_at").eq("status", "won").gte("won_at", since).limit(5000),
+  ]);
+  const repByPd = new Map((repPd ?? []).filter((r: any) => r.pipedrive_user_id != null).map((r: any) => [r.pipedrive_user_id, r.id]));
+  const wins = (wonDeals ?? [])
+    .map((d: any) => ({ rep_id: repByPd.get(d.owner_pipedrive_id) as string | undefined, won_at: d.won_at as string }))
+    .filter((w) => w.rep_id) as { rep_id: string; won_at: string }[];
+
   const timeZone = envOptional("APP_TIMEZONE") ?? "America/Los_Angeles";
   return NextResponse.json(
     buildScoreboard(
@@ -100,7 +111,8 @@ export async function GET(req: NextRequest) {
       journeysRes.data ?? [],
       timeZone,
       new Date(),
-      custom
+      custom,
+      wins
     )
   );
 }

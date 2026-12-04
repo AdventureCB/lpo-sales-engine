@@ -78,7 +78,13 @@ function formatTalk(seconds: number): string {
   return `${(minutes / 60).toFixed(1)}h`;
 }
 
+export interface WinRow {
+  rep_id: string;
+  won_at: string;
+}
+
 interface Tally {
+  won: number; // deals marked confirmed (status won) on this day, credited to the owner
   dials: number;
   convOut: number;
   convIn: number;
@@ -91,6 +97,7 @@ interface Tally {
 }
 
 const emptyTally = (): Tally => ({
+  won: 0,
   dials: 0,
   convOut: 0,
   convIn: 0,
@@ -145,7 +152,8 @@ export function buildScoreboard(
   journeys: JourneyRow[],
   timeZone: string,
   now: Date,
-  custom?: { start: string; end: string }
+  custom?: { start: string; end: string },
+  wins: WinRow[] = []
 ) {
   const today = dayInfo(now, timeZone);
   const monthPrefix = today.date.slice(0, 7);
@@ -186,6 +194,19 @@ export function buildScoreboard(
     else if (m.direction === "outgoing") t.texts++;
   }
 
+  // Confirmations = deals marked confirmed (won), on the day they were won,
+  // credited to the deal owner (Kyle 12/4 — the "confirmation call"
+  // disposition hasn't been used since September).
+  for (const w of wins) {
+    if (!w.rep_id || !w.won_at) continue;
+    const days = perRepDay.get(w.rep_id);
+    if (!days) continue;
+    const date = dayInfo(new Date(w.won_at), timeZone).date;
+    let t = days.get(date);
+    if (!t) days.set(date, (t = emptyTally()));
+    t.won++;
+  }
+
   // Commission MTD is the same figure on every range (tile is labeled MTD).
   const commMtdCents = new Map<string, number>();
   for (const j of journeys) {
@@ -222,6 +243,7 @@ export function buildScoreboard(
         total.textsIn += t.textsIn;
         total.conf += t.conf;
         total.confTalkS += t.confTalkS;
+        total.won += t.won;
       }
       const key = repKey(rep);
       dials[key] = series.dials;
@@ -241,7 +263,8 @@ export function buildScoreboard(
             ? formatTalk(Math.round(total.talkS / (total.convOut + total.convIn)))
             : "—",
         rate: total.dials > 0 ? `${Math.round((total.convOut / total.dials) * 100)}%` : "—",
-        confs: total.conf,
+        confs: total.won,
+        confCalls: total.conf,
         confTalk: formatTalk(total.confTalkS),
         comm: `$${Math.round((commMtdCents.get(rep.id) ?? 0) / 100)}`,
       };
