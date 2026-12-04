@@ -18,6 +18,12 @@
   --accent-2-soft: rgba(196, 154, 108, 0.14);
   --series-parker: #d95b31;
   --series-jackson: #4a94ec;
+  --series-jesse: #0ca30c;
+  --series-colton: #fab219;
+  --series-logan: #9a7be0;
+  --chart-grid: #3a3530;
+  --chart-grid-soft: #2b2724;
+  --chart-axis: #7d766c;
   --good: #4cc44c;
   --warn: #fab219;
   --crit: #e04848;
@@ -394,6 +400,9 @@ html[data-theme="light"] {
   --good: #2f9e2f;
   --warn: #b9791a;
   --crit: #cf3a3a;
+  --chart-grid: #d2c7b4;
+  --chart-grid-soft: #e6ded1;
+  --chart-axis: #857a6a;
 }
 html[data-theme="light"] body {
   background:
@@ -421,3 +430,6 @@ html[data-theme="light"] ::selection { background: rgba(207, 82, 39, 0.20); }
   padding: 6px 10px; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .theme-toggle:hover { color: var(--text-1); background: var(--surface-3); }
+
+/* v2 sidebar is rendered alongside the default nav and swapped by the skin. */
+.nav-v2 { display: none; }

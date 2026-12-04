@@ -6,6 +6,7 @@ import { NavGroup } from "./NavGroup";
 import { NotificationBell } from "./NotificationBell";
 import { OutboxNavBadge } from "./OutboxNavBadge";
 import { UiPreviewToggle } from "./UiPreviewToggle";
+import { SideNavV2 } from "./SideNavV2";
 import { ThemeToggle } from "./ThemeToggle";
 import { ChatDock } from "./ChatDock";
 import { InboundTextWatcher } from "./InboundTextWatcher";
@@ -107,7 +108,7 @@ export function AppShell({
             LPO SALES ENGINE<small>Lone Peak Overland</small>
           </div>
         </div>
-        <nav>
+        <nav className="nav-v1">
           {SECTIONS.map((section) => {
             const items = section.items.filter((t) => !t.adminOnly || isAdmin);
             if (items.length === 0) return null;
@@ -132,6 +133,8 @@ export function AppShell({
             );
           })}
         </nav>
+        {/* v2 skin: reorganised nav with line icons (swapped in by CSS; v1 nav stays for the default UI) */}
+        <SideNavV2 active={active} isAdmin={isAdmin} />
         <div className="sidefoot">
           <NotificationBell />
           {user ? (

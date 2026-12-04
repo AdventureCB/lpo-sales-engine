@@ -69,8 +69,8 @@ export function GroupedBarChart({
         const y = padT + plotH - (plotH * g) / 2;
         return (
           <g key={g}>
-            <line x1={padL} x2={vbW - 8} y1={y} y2={y} stroke={g === 0 ? "#3a3530" : "#2b2724"} strokeWidth={1} />
-            <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={10.5} fill="#7d766c">
+            <line x1={padL} x2={vbW - 8} y1={y} y2={y} stroke={g === 0 ? "var(--chart-grid)" : "var(--chart-grid-soft)"} strokeWidth={1} />
+            <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={10.5} fill="var(--chart-axis)">
               {val}
             </text>
           </g>
@@ -84,7 +84,7 @@ export function GroupedBarChart({
           y={H - 8}
           textAnchor="middle"
           fontSize={10.5}
-          fill="#7d766c"
+          fill="var(--chart-axis)"
         >
           {d}
         </text>

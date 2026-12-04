@@ -17,6 +17,9 @@ interface JourneyTalkRow { rep: string; state: string; depositAt: string | null;
 const SERIES_COLORS: Record<string, string> = {
   parker: "var(--series-parker)",
   jackson: "var(--series-jackson)",
+  jesse: "var(--series-jesse)",
+  colton: "var(--series-colton)",
+  logan: "var(--series-logan)",
 };
 const FALLBACK_COLORS = ["#0ca30c", "#fab219", "#8a8a8a"];
 
@@ -88,15 +91,15 @@ function TrendChart({
         const gy = padT + plotH - (plotH * g) / 2;
         return (
           <g key={g}>
-            <line x1={padL} x2={W - padR} y1={gy} y2={gy} stroke={g === 0 ? "#3a3530" : "#2b2724"} strokeWidth={1} />
-            <text x={padL - 8} y={gy + 4} textAnchor="end" fontSize={10.5} fill="#7d766c">
+            <line x1={padL} x2={W - padR} y1={gy} y2={gy} stroke={g === 0 ? "var(--chart-grid)" : "var(--chart-grid-soft)"} strokeWidth={1} />
+            <text x={padL - 8} y={gy + 4} textAnchor="end" fontSize={10.5} fill="var(--chart-axis)">
               {Math.round((yMax * g) / 2)}m
             </text>
           </g>
         );
       })}
       {weeks.map((w, i) => (
-        <text key={w} x={wx(i)} y={H - 8} textAnchor="middle" fontSize={10.5} fill="#7d766c">
+        <text key={w} x={wx(i)} y={H - 8} textAnchor="middle" fontSize={10.5} fill="var(--chart-axis)">
           {fmtDay(w)}
         </text>
       ))}
@@ -274,8 +277,8 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
               const y = padT + plotH - (plotH * g) / 2;
               return (
                 <g key={g}>
-                  <line x1={padL} x2={W - padR} y1={y} y2={y} stroke={g === 0 ? "#3a3530" : "#2b2724"} strokeWidth={1} />
-                  <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={10.5} fill="#7d766c">
+                  <line x1={padL} x2={W - padR} y1={y} y2={y} stroke={g === 0 ? "var(--chart-grid)" : "var(--chart-grid-soft)"} strokeWidth={1} />
+                  <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={10.5} fill="var(--chart-axis)">
                     {Math.round((yMax * g) / 2)}m
                   </text>
                 </g>
@@ -284,7 +287,7 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
             {[0, 1, 2].map((g) => {
               const x = padL + (plotW * g) / 2;
               return (
-                <text key={g} x={x} y={H - 8} textAnchor="middle" fontSize={10.5} fill="#7d766c">
+                <text key={g} x={x} y={H - 8} textAnchor="middle" fontSize={10.5} fill="var(--chart-axis)">
                   {Math.round((xMax * g) / 2)} dials
                 </text>
               );

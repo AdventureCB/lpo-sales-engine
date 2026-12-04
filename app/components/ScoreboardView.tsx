@@ -11,6 +11,9 @@ import { useRoster } from "./useRoster";
 const SERIES_COLORS: Record<string, string> = {
   parker: "var(--series-parker)",
   jackson: "var(--series-jackson)",
+  jesse: "var(--series-jesse)",
+  colton: "var(--series-colton)",
+  logan: "var(--series-logan)",
 };
 const FALLBACK_COLORS = ["#0ca30c", "#fab219"];
 
