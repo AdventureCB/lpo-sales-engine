@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRoster } from "./useRoster";
 import Link from "next/link";
 
 /**
@@ -151,6 +152,30 @@ export function AdRoiView() {
   const [nd, setNd] = useState<NewDealsReport | null>(null);
   const [ndErr, setNdErr] = useState<string | null>(null);
 
+  // Lead handling by source (Kyle 12/4): team or one rep, own date range.
+  const roster = useRoster();
+  const [lhStart, setLhStart] = useState(() => localDate(new Date(Date.now() - 29 * 86_400_000)));
+  const [lhEnd, setLhEnd] = useState(() => localDate(new Date()));
+  const [lhRep, setLhRep] = useState("");
+  const [lh, setLh] = useState<HandlingReport | null>(null);
+  const [lhErr, setLhErr] = useState<string | null>(null);
+  const [lhShowUnattempted, setLhShowUnattempted] = useState(false);
+  useEffect(() => {
+    if (!lhStart || !lhEnd || lhStart > lhEnd) return;
+    setLhErr(null);
+    fetch(`/api/admin/ad-roi/handling?start=${lhStart}&end=${lhEnd}${lhRep ? `&rep=${lhRep}` : ""}&exclHotlist=${exclHotlist ? 1 : 0}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(setLh)
+      .catch((e) => setLhErr(String(e)));
+  }, [lhStart, lhEnd, lhRep, exclHotlist]);
+  const lhPreset = (which: "7d" | "30d" | "month" | "last") => {
+    const now = new Date();
+    if (which === "month") { setLhStart(localDate(new Date(now.getFullYear(), now.getMonth(), 1))); setLhEnd(localDate(now)); return; }
+    if (which === "last") { setLhStart(localDate(new Date(now.getFullYear(), now.getMonth() - 1, 1))); setLhEnd(localDate(new Date(now.getFullYear(), now.getMonth(), 0))); return; }
+    setLhStart(localDate(new Date(now.getTime() - (which === "7d" ? 6 : 29) * 86_400_000)));
+    setLhEnd(localDate(now));
+  };
+
   useEffect(() => {
     setError(null);
     fetch(`/api/admin/ad-roi?days=${days}&excludeHotlist=${exclHotlist ? 1 : 0}`)
@@ -181,7 +206,7 @@ export function AdRoiView() {
 
   return (
     <div>
-      <div className="viewhead"><h1>💰 Ad ROI</h1></div>
+      <div className="viewhead"><h1>📈 Funnel health</h1></div>
       <p className="viewsub">
         Spend (Triple Whale) joined to CRM deals via pixel journeys + first-party capture. Lead cost is
         channel-level; blended CAC shown beside it — attributed coverage is partial by nature.
@@ -192,6 +217,13 @@ export function AdRoiView() {
           <button key={d} className={days === d ? "active" : ""} onClick={() => setDays(d)}>{d}d</button>
         ))}
       </div>
+
+      <LeadHandlingSection
+        roster={roster.active}
+        start={lhStart} end={lhEnd} rep={lhRep}
+        onStart={setLhStart} onEnd={setLhEnd} onRep={setLhRep} onPreset={lhPreset}
+        data={lh} err={lhErr} showUnattempted={lhShowUnattempted} onToggleUnattempted={() => setLhShowUnattempted((v) => !v)}
+      />
 
       {error && <p className="viewsub" style={{ color: "var(--crit)" }}>{error}</p>}
       {!data && !error && <p className="viewsub">Loading…</p>}
@@ -582,5 +614,104 @@ function FunnelLeadsModal({ label, scope, initialTab, days, excludeHotlist, onCl
         </div>
       </div>
     </>
+  );
+}
+
+
+interface HandlingRow { source: string; leads: number; attempted: number; contacted: number; unattempted: number; avgHoursFirstAttempt: number | null; medianHoursFirstAttempt: number | null }
+interface HandlingReport {
+  start: string; end: string; rep: number | null;
+  totals: { leads: number; attempted: number; contacted: number; unattempted: number; avgHoursFirstAttempt: number | null; medianHoursFirstAttempt: number | null };
+  sources: HandlingRow[];
+  unattemptedDeals: { id: string; title: string; source: string; createdAt: string; owner: string | null; status: string }[];
+}
+
+const hrs = (h: number | null | undefined) => (h == null ? "—" : h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${h.toFixed(1)}h` : `${(h / 24).toFixed(1)}d`);
+const pctOf = (n: number, d: number) => (d > 0 ? `${Math.round((100 * n) / d)}%` : "—");
+
+/** Lead handling by source: leads created in the range → attempted / contacted / untouched, and speed to first attempt. */
+function LeadHandlingSection({ roster, start, end, rep, onStart, onEnd, onRep, onPreset, data, err, showUnattempted, onToggleUnattempted }: {
+  roster: { id: number; name: string; email: string | null }[];
+  start: string; end: string; rep: string;
+  onStart: (v: string) => void; onEnd: (v: string) => void; onRep: (v: string) => void; onPreset: (w: "7d" | "30d" | "month" | "last") => void;
+  data: HandlingReport | null; err: string | null; showUnattempted: boolean; onToggleUnattempted: () => void;
+}) {
+  const th: React.CSSProperties = { textAlign: "right", fontSize: 12, color: "var(--text-3)", fontWeight: 600, padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", whiteSpace: "nowrap" };
+  const td: React.CSSProperties = { textAlign: "right", padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", fontSize: 13, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+  const cell = (n: number, d: number, warn?: boolean) => <td style={{ ...td, color: warn && d > 0 && n / d >= 0.25 ? "var(--crit)" : undefined }}>{n} <span style={{ color: "var(--text-3)" }}>{pctOf(n, d)}</span></td>;
+  const t = data?.totals;
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <h3 style={{ margin: "0 0 4px" }}>Lead handling by source</h3>
+      <div className="viewsub" style={{ marginBottom: 8 }}>
+        Leads created in the range (won/lost included): did anyone try to reach them, did we actually connect, and how fast was the first try.
+        Attempt = outbound call, or a manual text/email from a rep (campaign auto-sends don&apos;t count). Contacted = a connected call, or the customer wrote back by text/email.
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        <select className="vmsel" style={{ width: "auto" }} value={rep} onChange={(e) => onRep(e.target.value)}>
+          <option value="">Whole team</option>
+          {roster.map((r) => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+        </select>
+        <input className="vmsel" type="date" style={{ width: "auto" }} value={start} onChange={(e) => onStart(e.target.value)} />
+        <span style={{ color: "var(--text-3)" }}>→</span>
+        <input className="vmsel" type="date" style={{ width: "auto" }} value={end} onChange={(e) => onEnd(e.target.value)} />
+        {([["7d", "7d"], ["30d", "30d"], ["month", "This month"], ["last", "Last month"]] as const).map(([k, l]) => (
+          <button key={k} className="btn ghost" style={{ padding: "3px 10px", fontSize: 12.5 }} onClick={() => onPreset(k)}>{l}</button>
+        ))}
+      </div>
+      {err && <p className="viewsub" style={{ color: "var(--crit)" }}>{err}</p>}
+      {!data && !err && <p className="viewsub">Loading…</p>}
+      {data && t && (
+        <>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+            {[["Leads", String(t.leads), ""], ["Attempted", `${t.attempted}`, pctOf(t.attempted, t.leads)], ["Contacted", `${t.contacted}`, pctOf(t.contacted, t.leads)], ["Unattempted", `${t.unattempted}`, pctOf(t.unattempted, t.leads)], ["Avg time to 1st attempt", hrs(t.avgHoursFirstAttempt), `median ${hrs(t.medianHoursFirstAttempt)}`]].map(([l, v, s]) => (
+              <div key={l} style={{ flex: "1 1 130px", border: "1px solid var(--border-soft)", borderRadius: 8, padding: "8px 12px" }}>
+                <div style={{ fontSize: 12, color: "var(--text-3)" }}>{l}</div>
+                <div style={{ fontSize: 22, fontWeight: 750, fontVariantNumeric: "tabular-nums" }}>{v}</div>
+                {s && <div style={{ fontSize: 12, color: l === "Unattempted" && t.leads > 0 && t.unattempted / t.leads >= 0.25 ? "var(--crit)" : "var(--text-3)" }}>{s}</div>}
+              </div>
+            ))}
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr><th style={{ ...th, textAlign: "left" }}>Source</th><th style={th}>Leads</th><th style={th}>Attempted</th><th style={th}>Contacted</th><th style={th}>Unattempted</th><th style={th}>Avg to 1st attempt</th><th style={th}>Median</th></tr>
+              </thead>
+              <tbody>
+                {data.sources.map((r) => (
+                  <tr key={r.source}>
+                    <td style={{ ...td, textAlign: "left" }}>{r.source}</td>
+                    <td style={td}>{r.leads}</td>
+                    {cell(r.attempted, r.leads)}
+                    {cell(r.contacted, r.leads)}
+                    {cell(r.unattempted, r.leads, true)}
+                    <td style={td}>{hrs(r.avgHoursFirstAttempt)}</td>
+                    <td style={td}>{hrs(r.medianHoursFirstAttempt)}</td>
+                  </tr>
+                ))}
+                {data.sources.length === 0 && <tr><td colSpan={7} style={{ ...td, textAlign: "left", color: "var(--text-3)" }}>No leads created in this range.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {data.unattemptedDeals.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <button className="btn ghost" style={{ padding: "3px 10px", fontSize: 12.5 }} onClick={onToggleUnattempted}>
+                {showUnattempted ? "Hide" : "Show"} the {data.unattemptedDeals.length} still-open leads nobody has tried yet
+              </button>
+              {showUnattempted && (
+                <div style={{ marginTop: 6, display: "grid", gap: 2, maxHeight: 360, overflowY: "auto" }}>
+                  {data.unattemptedDeals.map((d) => (
+                    <div key={d.id} style={{ fontSize: 13, display: "flex", gap: 10 }}>
+                      <a href={`/crm/deal/${d.id}`} style={{ color: "var(--accent)" }}>{d.title}</a>
+                      <span style={{ color: "var(--text-3)" }}>{d.source} · {d.owner ?? "unassigned"} · {new Date(d.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }

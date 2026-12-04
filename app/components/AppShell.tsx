@@ -53,7 +53,7 @@ const SECTIONS: { header: string | null; collapsible?: boolean; items: NavItem[]
       { label: "Overview", href: "/analytics", adminOnly: true },
       { label: "🔍 Google", href: "/analytics/google", adminOnly: true },
       { label: "📘 Meta", href: "/analytics/meta", adminOnly: true },
-      { label: "💰 Ad ROI", href: "/ad-roi", adminOnly: true },
+      { label: "📈 Funnel health", href: "/ad-roi", adminOnly: true },
       { label: "💵 Revenue", href: "/analytics/revenue", adminOnly: true },
       { label: "✉️ Email", href: "/analytics/email", adminOnly: true },
       { label: "🌐 Traffic", href: "/analytics/traffic", adminOnly: true },

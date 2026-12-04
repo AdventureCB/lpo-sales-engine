@@ -3,7 +3,7 @@ import { AppShell } from "../components/AppShell";
 import { AdRoiView } from "../components/AdRoiView";
 import { getSessionUser } from "@/lib/auth";
 
-export const metadata = { title: "Ad ROI · LPO Sales Engine" };
+export const metadata = { title: "Funnel health · LPO Sales Engine" };
 
 export default async function AdRoiPage() {
   const user = await getSessionUser();
