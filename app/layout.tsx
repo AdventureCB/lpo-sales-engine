@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import "./ui-v2.css";
 import { PhoneDock } from "./components/PhoneDock";
 import { ActivityTracker } from "./components/ActivityTracker";
 import { ErrorReporter } from "./components/ErrorReporter";
@@ -10,16 +12,21 @@ export const metadata: Metadata = {
   description: "Lone Peak Overland internal sales tooling",
 };
 
+// Fonts for the new UI skin (CSS variables only — the current UI keeps the
+// system stack until the skin becomes the default).
+const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="dark">
+    <html lang="en" data-theme="dark" className={`${inter.variable} ${mono.variable}`}>
       <head>
         {/* Apply the saved theme before paint to avoid a flash of dark. A
             ?theme=light|dark URL param wins (the public booking embed uses it
             to match the website). */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var q=new URLSearchParams(location.search).get('theme');var t=(q==='light'||q==='dark')?q:localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}`,
+            __html: `try{var q=new URLSearchParams(location.search).get('theme');var t=(q==='light'||q==='dark')?q:localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;if(localStorage.getItem('ui')==='v2')document.documentElement.dataset.ui='v2';}catch(e){}`,
           }}
         />
       </head>

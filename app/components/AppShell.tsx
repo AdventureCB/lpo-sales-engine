@@ -5,6 +5,7 @@ import { NewWindowButton } from "./NewWindowButton";
 import { NavGroup } from "./NavGroup";
 import { NotificationBell } from "./NotificationBell";
 import { OutboxNavBadge } from "./OutboxNavBadge";
+import { UiPreviewToggle } from "./UiPreviewToggle";
 import { ThemeToggle } from "./ThemeToggle";
 import { ChatDock } from "./ChatDock";
 import { InboundTextWatcher } from "./InboundTextWatcher";
@@ -143,6 +144,7 @@ export function AppShell({
           <NewWindowButton />
           <RefreshButton />
           <ThemeToggle />
+          {isAdmin && <UiPreviewToggle />}
         </div>
       </aside>
       <main>{children}</main>
