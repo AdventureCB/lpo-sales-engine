@@ -152,29 +152,7 @@ export function AdRoiView() {
   const [nd, setNd] = useState<NewDealsReport | null>(null);
   const [ndErr, setNdErr] = useState<string | null>(null);
 
-  // Lead handling by source (Kyle 12/4): team or one rep, own date range.
   const roster = useRoster();
-  const [lhStart, setLhStart] = useState(() => localDate(new Date(Date.now() - 29 * 86_400_000)));
-  const [lhEnd, setLhEnd] = useState(() => localDate(new Date()));
-  const [lhRep, setLhRep] = useState("");
-  const [lh, setLh] = useState<HandlingReport | null>(null);
-  const [lhErr, setLhErr] = useState<string | null>(null);
-  const [lhShowUnattempted, setLhShowUnattempted] = useState(false);
-  useEffect(() => {
-    if (!lhStart || !lhEnd || lhStart > lhEnd) return;
-    setLhErr(null);
-    fetch(`/api/admin/ad-roi/handling?start=${lhStart}&end=${lhEnd}${lhRep ? `&rep=${lhRep}` : ""}&exclHotlist=${exclHotlist ? 1 : 0}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setLh)
-      .catch((e) => setLhErr(String(e)));
-  }, [lhStart, lhEnd, lhRep, exclHotlist]);
-  const lhPreset = (which: "7d" | "30d" | "month" | "last") => {
-    const now = new Date();
-    if (which === "month") { setLhStart(localDate(new Date(now.getFullYear(), now.getMonth(), 1))); setLhEnd(localDate(now)); return; }
-    if (which === "last") { setLhStart(localDate(new Date(now.getFullYear(), now.getMonth() - 1, 1))); setLhEnd(localDate(new Date(now.getFullYear(), now.getMonth(), 0))); return; }
-    setLhStart(localDate(new Date(now.getTime() - (which === "7d" ? 6 : 29) * 86_400_000)));
-    setLhEnd(localDate(now));
-  };
 
   useEffect(() => {
     setError(null);
@@ -218,13 +196,6 @@ export function AdRoiView() {
         ))}
       </div>
 
-      <LeadHandlingSection
-        roster={roster.active}
-        start={lhStart} end={lhEnd} rep={lhRep}
-        onStart={setLhStart} onEnd={setLhEnd} onRep={setLhRep} onPreset={lhPreset}
-        data={lh} err={lhErr} showUnattempted={lhShowUnattempted} onToggleUnattempted={() => setLhShowUnattempted((v) => !v)}
-      />
-
       {error && <p className="viewsub" style={{ color: "var(--crit)" }}>{error}</p>}
       {!data && !error && <p className="viewsub">Loading…</p>}
 
@@ -258,14 +229,15 @@ export function AdRoiView() {
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginBottom: 6 }}>
               {card("Contacted / all leads", `${f.total_contacted.toLocaleString()} / ${f.total_leads.toLocaleString()}`, `all-time · ${pct(f.total_contacted, f.total_leads)}`, { scope: "all", tab: "all" })}
-              {card(`New leads attempted (${days}d)`, pct(f.new_attempted, f.new_leads), `${f.new_attempted} of ${f.new_leads} dialed at least once`, { scope: "new", tab: "attempted" })}
-              {card(`New leads contacted (${days}d)`, pct(f.new_contacted, f.new_leads), `${f.new_contacted} of ${f.new_leads} had a real conversation`, { scope: "new", tab: "contacted" })}
-              {card("Avg time to first attempt", hrs(f.avg_hours_first_attempt), `first dial, leads from last ${days}d`)}
-              {card("Avg time to first contact", hrs(f.avg_hours_first_contact), `first real conversation`)}
+              {card(`New leads attempted (${days}d)`, pct(f.new_attempted, f.new_leads), `${f.new_attempted} of ${f.new_leads} called, texted or emailed`, { scope: "new", tab: "attempted" })}
+              {card(`New leads contacted (${days}d)`, pct(f.new_contacted, f.new_leads), `${f.new_contacted} of ${f.new_leads} connected or wrote back`, { scope: "new", tab: "contacted" })}
+              {card("Avg time to first attempt", hrs(f.avg_hours_first_attempt), `first call / text / email, leads from last ${days}d`)}
+              {card("Avg time to first contact", hrs(f.avg_hours_first_contact), `first conversation or reply`)}
             </div>
             <p className="viewsub" style={{ marginTop: 0 }}>
-              Open deals only (won and lost drop out). Attempt = first outbound dial on the deal · contact = first real conversation
-              (rep-dispositioned connected, or transcript-classified conversation — voicemail drops don&apos;t count). Click a card for the deals behind it.
+              Open deals only (won and lost drop out). Attempt = outbound call, or a manual text/email from a rep (campaign auto-sends don&apos;t count) ·
+              contact = a connected call (rep-dispositioned or transcript-classified; voicemail drops don&apos;t count) or the customer writing back by text/email.
+              Same definitions as the two sections below. Click a card for the deals behind it.
             </p>
             {funnelDrill && (
               <FunnelLeadsModal
@@ -280,6 +252,21 @@ export function AdRoiView() {
           </>
         );
       })()}
+
+      <LeadHandlingSection
+        title="Lead handling by source"
+        intro="Leads created in the range (open, won and lost): did anyone try to reach them, did we actually connect, and how fast was the first try."
+        status="all"
+        roster={roster.active}
+        excludeHotlist={exclHotlist}
+      />
+      <LeadHandlingSection
+        title="Won & lost leads — handling by source"
+        intro="Only leads created in the range that have since been won or lost: how the ones with an outcome were handled."
+        status="closed"
+        roster={roster.active}
+        excludeHotlist={exclHotlist}
+      />
 
       {data?.beacon && (() => {
         const b = data.beacon;
@@ -630,22 +617,42 @@ const hrs = (h: number | null | undefined) => (h == null ? "—" : h < 1 ? `${Ma
 const pctOf = (n: number, d: number) => (d > 0 ? `${Math.round((100 * n) / d)}%` : "—");
 
 /** Lead handling by source: leads created in the range → attempted / contacted / untouched, and speed to first attempt. */
-function LeadHandlingSection({ roster, start, end, rep, onStart, onEnd, onRep, onPreset, data, err, showUnattempted, onToggleUnattempted }: {
+function LeadHandlingSection({ title, intro, status, roster, excludeHotlist }: {
+  title: string; intro: string; status: "all" | "open" | "closed";
   roster: { id: number; name: string; email: string | null }[];
-  start: string; end: string; rep: string;
-  onStart: (v: string) => void; onEnd: (v: string) => void; onRep: (v: string) => void; onPreset: (w: "7d" | "30d" | "month" | "last") => void;
-  data: HandlingReport | null; err: string | null; showUnattempted: boolean; onToggleUnattempted: () => void;
+  excludeHotlist: boolean;
 }) {
+  const [start, setStart] = useState(() => localDate(new Date(Date.now() - 29 * 86_400_000)));
+  const [end, setEnd] = useState(() => localDate(new Date()));
+  const [rep, setRep] = useState("");
+  const [data, setData] = useState<HandlingReport | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [showUnattempted, setShowUnattempted] = useState(false);
+  useEffect(() => {
+    if (!start || !end || start > end) return;
+    setErr(null);
+    fetch(`/api/admin/ad-roi/handling?start=${start}&end=${end}${rep ? `&rep=${rep}` : ""}&exclHotlist=${excludeHotlist ? 1 : 0}&status=${status}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(setData)
+      .catch((e) => setErr(String(e)));
+  }, [start, end, rep, excludeHotlist, status]);
+  const onPreset = (which: "7d" | "30d" | "month" | "last") => {
+    const now = new Date();
+    if (which === "month") { setStart(localDate(new Date(now.getFullYear(), now.getMonth(), 1))); setEnd(localDate(now)); return; }
+    if (which === "last") { setStart(localDate(new Date(now.getFullYear(), now.getMonth() - 1, 1))); setEnd(localDate(new Date(now.getFullYear(), now.getMonth(), 0))); return; }
+    setStart(localDate(new Date(now.getTime() - (which === "7d" ? 6 : 29) * 86_400_000)));
+    setEnd(localDate(now));
+  };
+  const onStart = setStart, onEnd = setEnd, onRep = setRep, onToggleUnattempted = () => setShowUnattempted((v) => !v);
   const th: React.CSSProperties = { textAlign: "right", fontSize: 12, color: "var(--text-3)", fontWeight: 600, padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", whiteSpace: "nowrap" };
   const td: React.CSSProperties = { textAlign: "right", padding: "6px 8px", borderBottom: "1px solid var(--border-soft)", fontSize: 13, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
   const cell = (n: number, d: number, warn?: boolean) => <td style={{ ...td, color: warn && d > 0 && n / d >= 0.25 ? "var(--crit)" : undefined }}>{n} <span style={{ color: "var(--text-3)" }}>{pctOf(n, d)}</span></td>;
   const t = data?.totals;
   return (
     <div className="card" style={{ marginBottom: 16 }}>
-      <h3 style={{ margin: "0 0 4px" }}>Lead handling by source</h3>
+      <h3 style={{ margin: "0 0 4px" }}>{title}</h3>
       <div className="viewsub" style={{ marginBottom: 8 }}>
-        Leads created in the range (won/lost included): did anyone try to reach them, did we actually connect, and how fast was the first try.
-        Attempt = outbound call, or a manual text/email from a rep (campaign auto-sends don&apos;t count). Contacted = a connected call, or the customer wrote back by text/email.
+        {intro} Attempt = outbound call, or a manual text/email from a rep (campaign auto-sends don&apos;t count). Contacted = a connected call, or the customer wrote back by text/email.
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
         <select className="vmsel" style={{ width: "auto" }} value={rep} onChange={(e) => onRep(e.target.value)}>
@@ -696,14 +703,14 @@ function LeadHandlingSection({ roster, start, end, rep, onStart, onEnd, onRep, o
           {data.unattemptedDeals.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <button className="btn ghost" style={{ padding: "3px 10px", fontSize: 12.5 }} onClick={onToggleUnattempted}>
-                {showUnattempted ? "Hide" : "Show"} the {data.unattemptedDeals.length} still-open leads nobody has tried yet
+                {showUnattempted ? "Hide" : "Show"} the {data.unattemptedDeals.length} {status === "closed" ? "won/lost leads that were never attempted" : "still-open leads nobody has tried yet"}
               </button>
               {showUnattempted && (
                 <div style={{ marginTop: 6, display: "grid", gap: 2, maxHeight: 360, overflowY: "auto" }}>
                   {data.unattemptedDeals.map((d) => (
                     <div key={d.id} style={{ fontSize: 13, display: "flex", gap: 10 }}>
                       <a href={`/crm/deal/${d.id}`} style={{ color: "var(--accent)" }}>{d.title}</a>
-                      <span style={{ color: "var(--text-3)" }}>{d.source} · {d.owner ?? "unassigned"} · {new Date(d.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+                      <span style={{ color: "var(--text-3)" }}>{d.source} · {d.owner ?? "unassigned"} · {new Date(d.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}{status === "closed" ? ` · ${d.status}` : ""}</span>
                     </div>
                   ))}
                 </div>

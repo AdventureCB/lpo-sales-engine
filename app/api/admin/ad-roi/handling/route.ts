@@ -9,7 +9,7 @@ export const maxDuration = 60;
 /**
  * Lead handling by source (Funnel health page): leads created in a range,
  * attempted / contacted / unattempted per source, avg time to first attempt.
- *   GET ?start=YYYY-MM-DD&end=YYYY-MM-DD[&rep=<pipedrive user id>][&exclHotlist=1]
+ *   GET ?start=YYYY-MM-DD&end=YYYY-MM-DD[&rep=<pipedrive user id>][&exclHotlist=1][&status=all|open|closed]
  */
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
@@ -22,7 +22,8 @@ export async function GET(req: NextRequest) {
   const from = new Date(`${start}T00:00:00-08:00`).toISOString();
   const to = new Date(new Date(`${end}T00:00:00-08:00`).getTime() + 86_400_000).toISOString();
   const rep = p.get("rep") && /^\d+$/.test(p.get("rep")!) ? Number(p.get("rep")) : null;
-  const { data, error } = await supabaseAdmin().rpc("lead_handling_report", { p_from: from, p_to: to, p_owner_pd: rep, p_exclude_hotlist: p.get("exclHotlist") === "1" });
+  const status = ["all", "open", "closed"].includes(p.get("status") ?? "") ? p.get("status")! : "all";
+  const { data, error } = await supabaseAdmin().rpc("lead_handling_report", { p_from: from, p_to: to, p_owner_pd: rep, p_exclude_hotlist: p.get("exclHotlist") === "1", p_status: status });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ start, end, rep, ...(data as object) });
 }
