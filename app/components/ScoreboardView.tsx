@@ -5,7 +5,6 @@ import { GroupedBarChart, type Series } from "./GroupedBarChart";
 import { ScoreboardAnalytics } from "./ScoreboardAnalytics";
 import { LeadHandlingSection } from "./LeadHandlingSection";
 import { useRoster } from "./useRoster";
-import { waterRipple } from "./waterRipple";
 
 // Fixed categorical assignment (never cycled): Parker rust, Jackson blue —
 // the CVD-validated pair from the prototype. Extra reps get the fallbacks.
@@ -201,8 +200,8 @@ export function ScoreboardView({ me }: { me?: { role: string; pipedriveUserId: n
               <div
                 className="stat-tile"
                 key={label}
-                // v2 hover effect: rings dropped along the pointer's path, like a finger through water.
-                onMouseMove={waterRipple}
+                // Hover: a soft glow follows the pointer (CSS reads --mx/--my; nothing moves or resizes).
+                onMouseMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty("--mx", `${e.clientX - b.left}px`); e.currentTarget.style.setProperty("--my", `${e.clientY - b.top}px`); }}
               >
                 <div className="n">{t?.[field] ?? "—"}</div>
                 <div className="l">{label}</div>

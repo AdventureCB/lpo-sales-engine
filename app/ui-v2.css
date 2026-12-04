@@ -258,24 +258,16 @@ html[data-ui="v2"] .repline.repblock .stat-tile .n { font-size: 26px; line-heigh
 html[data-ui="v2"] .repline.repblock .stat-tile .d { min-height: 0; }
 html[data-ui="v2"] .repline.repblock .stat-tile > * { position: relative; z-index: 1; }
 
-/* Water ripple: rings dropped along the pointer path (waterRipple.ts), each
-   expanding, drifting back against the motion and fading. They sit behind the
-   content, so text never moves. */
+/* Hover: a soft cyan glow under the pointer, fading in and out. Pure
+   background on a pseudo-element — no size, layout or text change. */
 html[data-ui="v2"] .stat-tile { overflow: hidden; }
-html[data-ui="v2"] .ripple-ring {
-  position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
-  pointer-events: none; z-index: 0;
-  border: 1.25px solid rgba(56, 189, 248, 0.55);
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, rgba(56, 189, 248, 0) 65%);
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.12);
-  animation: v2water 1.6s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
-  will-change: transform, opacity;
+html[data-ui="v2"] .stat-tile::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), rgba(56, 189, 248, 0.13), rgba(56, 189, 248, 0.04) 45%, transparent 70%);
+  opacity: 0; transition: opacity 0.35s ease;
 }
-@keyframes v2water {
-  0%   { transform: translate(0, 0) scale(0.6); opacity: var(--ro, 0.5); }
-  100% { transform: translate(var(--wx, 0px), var(--wy, 0px)) scale(var(--rs, 8)); opacity: 0; border-width: 0.5px; }
-}
-html[data-ui="v2"] .stat-tile:hover { border-color: rgba(56, 189, 248, 0.22); }
+html[data-ui="v2"] .stat-tile:hover::before { opacity: 1; }
+html[data-ui="v2"] .stat-tile:hover { border-color: rgba(56, 189, 248, 0.2); }
 @media (max-width: 900px) { html[data-ui="v2"] .repline.repblock { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ── Controls ────────────────────────────────────────────────────────────── */
@@ -435,5 +427,5 @@ html[data-ui="v2"][data-theme="light"] {
 }
 
 html[data-ui="v2"][data-theme="light"] .repline.repblock { background: linear-gradient(180deg, #ffffff, #f8fafc); border-color: rgba(15, 23, 34, 0.08); }
-html[data-ui="v2"][data-theme="light"] .ripple-ring { border-color: rgba(2, 132, 199, 0.45); background: radial-gradient(circle, rgba(2, 132, 199, 0.10) 0%, rgba(2, 132, 199, 0) 65%); box-shadow: none; }
+html[data-ui="v2"][data-theme="light"] .stat-tile::before { background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), rgba(2, 132, 199, 0.12), rgba(2, 132, 199, 0.04) 45%, transparent 70%); }
 html[data-ui="v2"][data-theme="light"] .stat-tile:hover { border-color: rgba(2, 132, 199, 0.3); }
