@@ -27,6 +27,7 @@ export async function GET() {
   const perEngine = new Map<string, { label: string; total: number; byRep: Record<string, number> }>();
   for (const e of (events ?? []) as any[]) {
     const pd = e.crm_deals?.owner_pipedrive_id; if (pd == null) continue;
+    if (/hot list/i.test(e.intake_sources?.label ?? "")) continue; // stays on plain round-robin, not part of the shares
     const k = e.source_id; const cur = perEngine.get(k) ?? { label: e.intake_sources?.label ?? k, total: 0, byRep: {} as Record<string, number> };
     cur.total++; cur.byRep[pd] = (cur.byRep[pd] ?? 0) + 1; perEngine.set(k, cur);
   }

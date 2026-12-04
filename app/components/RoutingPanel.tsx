@@ -55,7 +55,7 @@ export function RoutingPanel() {
       </div>
       <p className="viewsub" style={{ marginTop: 4 }}>
         New leads go to the reps who work them. Share = {Math.round(cfg.attempt_weight * 100)}% attempt rate + {Math.round(cfg.contact_weight * 100)}% contact rate over the last {cfg.working_days} working days (away days and team-dark days skipped),
-        × a backlog factor (full at ≤{cfg.backlog_full} untouched recent leads, half at ≤{cfg.backlog_half}, a quarter above), clamped to {Math.round(cfg.floor * 100)}–{Math.round(cfg.ceiling * 100)}%. Under {cfg.min_leads} leads → blended toward the team average. Away reps keep their last share frozen. Applied inside each engine as a deterministic weighted rotation.
+        × a backlog factor (full at ≤{cfg.backlog_full} untouched recent leads, half at ≤{cfg.backlog_half}, a quarter above), clamped to {Math.round(cfg.floor * 100)}–{Math.round(cfg.ceiling * 100)}%. Under {cfg.min_leads} leads → blended toward the team average. Away reps keep their last share frozen. Applied inside each engine as a deterministic weighted rotation. <b>Hot List Import is excluded</b> from the numbers and stays on plain round-robin.
       </p>
 
       <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: 10 }}>

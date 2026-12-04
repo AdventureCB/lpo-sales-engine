@@ -161,7 +161,9 @@ export async function nextIntakeOwner(db: SupabaseClient, source: IntakeSource):
     // Weighted routing (preview off by default): shares from the nightly
     // computation, applied as a smooth weighted round-robin per engine.
     const cfg = await getRoutingConfig(db);
-    if (cfg.enabled) {
+    // Hot List Import stays on plain round-robin — its deals are excluded from
+    // the shares too (Kyle 12/4: many aren't real leads).
+    if (cfg.enabled && source.adapter !== "hotlist_recovery") {
       const shares = await latestShares(db);
       if (shares.size) return pickWeightedOwner(db, `wrr:intake:${source.id}`, pool, shares);
     }
