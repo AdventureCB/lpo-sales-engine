@@ -145,8 +145,29 @@ async function maybeClaimRecoveryDeal(
 
 /** Per-engine round-robin over the enabled pool reps (fallback owner when empty). */
 export async function nextIntakeOwner(db: SupabaseClient, source: IntakeSource): Promise<number | null> {
-  const pool = (source.config.owner_pool ?? []).filter((p) => p.enabled && p.pipedrive_id);
+  let pool = (source.config.owner_pool ?? []).filter((p) => p.enabled && p.pipedrive_id);
   if (pool.length === 0) return source.config.fallback_owner_pipedrive_id ?? null;
+  // Away (PTO / sick) reps are skipped — one switch instead of per-engine
+  // pool toggles (Kyle 12/4). If everyone is away, fall back to the full pool.
+  try {
+    const { awayRepIds, getRoutingConfig, latestShares, pickWeightedOwner } = await import("./routing-weights");
+    const away = await awayRepIds(db);
+    if (away.size) {
+      const { data: reps } = await db.from("reps").select("id, pipedrive_user_id").in("id", [...away]);
+      const awayPd = new Set((reps ?? []).map((r: any) => r.pipedrive_user_id));
+      const present = pool.filter((p) => !awayPd.has(p.pipedrive_id));
+      if (present.length) pool = present;
+    }
+    // Weighted routing (preview off by default): shares from the nightly
+    // computation, applied as a smooth weighted round-robin per engine.
+    const cfg = await getRoutingConfig(db);
+    if (cfg.enabled) {
+      const shares = await latestShares(db);
+      if (shares.size) return pickWeightedOwner(db, `wrr:intake:${source.id}`, pool, shares);
+    }
+  } catch (e) {
+    console.error("routing: away/weighted lookup failed, falling back to equal rotation", e);
+  }
   const key = `rr:intake:${source.id}`;
   const { data } = await db.from("crm_sync_state").select("value").eq("key", key).maybeSingle();
   const idx = Number((data?.value as any)?.idx ?? -1);

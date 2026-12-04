@@ -39,7 +39,11 @@ export async function POST(req: NextRequest) {
   const slug = (body.rep ?? "rr").toLowerCase();
   const via: "direct" | "round_robin" = slug === "rr" ? "round_robin" : "direct";
   // Round robin rotates over the booking engine's pool; direct links book that guide regardless.
-  const rrReps = roundRobinReps(allReps, engine);
+  const { awayRepIds } = await import("@/lib/routing-weights");
+  const awaySet = await awayRepIds(db);
+  const rrAll = roundRobinReps(allReps, engine);
+  const rrPresent = rrAll.filter((r) => !awaySet.has(r.id)); // away guides skipped by the shared link
+  const rrReps = rrPresent.length ? rrPresent : rrAll;
 
   let rep = slug === "rr" ? null : allReps.find((r) => r.slug === slug) ?? null;
   if (via === "direct" && !rep) return NextResponse.json({ error: "unknown guide" }, { status: 404 });

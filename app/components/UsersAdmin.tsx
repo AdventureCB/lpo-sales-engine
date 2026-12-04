@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { AwayCard } from "./AwayCard";
 
 interface AdminUser {
   authUserId: string;
@@ -234,6 +235,7 @@ export function UsersAdmin() {
               </button>
             </div>
           )}
+          {u.repId && u.active && u.role === "sales" && <AwayCard repId={u.repId} name={u.name ?? undefined} compact />}
         </div>
       ))}
       <RedistributeDeals />

@@ -16,7 +16,11 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   const [cfg, reps, engine] = await Promise.all([loadBookingConfig(db), bookableReps(db), loadBookingEngine(db)]);
   if (slug === "rr") {
-    const slots = await availableSlots(db, { reps: roundRobinReps(reps, engine) }, cfg);
+    // Away (PTO / sick) guides are skipped by the shared link; their own link still works.
+    const { awayRepIds } = await import("@/lib/routing-weights");
+    const away = await awayRepIds(db);
+    const rr = roundRobinReps(reps, engine).filter((r) => !away.has(r.id));
+    const slots = await availableSlots(db, { reps: rr.length ? rr : roundRobinReps(reps, engine) }, cfg);
     return NextResponse.json({ rep: null, slotMinutes: cfg.slot_minutes, slots: slots.map((s) => new Date(s).toISOString()) });
   }
   const rep = reps.find((r) => r.slug === slug);
