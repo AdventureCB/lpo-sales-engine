@@ -187,7 +187,9 @@ export function ScoreboardView({ me }: { me?: { role: string; pipedriveUserId: n
       {data.reps.map((r, i) => {
         const t = D.tiles[r.key];
         return (
-          <div className="repline" key={r.key}>
+          // .repblock = one rep's row; the v2 skin frames it and lays the 10
+          // tiles out as an equal 5×2 grid under the name (default UI unchanged).
+          <div className="repline repblock" key={r.key} style={{ ["--rep-color" as string]: colorFor(r.key, i) }}>
             <div className="who">
               <div className="avatar" style={{ background: colorFor(r.key, i) }}>
                 {r.initials}
@@ -195,7 +197,12 @@ export function ScoreboardView({ me }: { me?: { role: string; pipedriveUserId: n
               {r.name}
             </div>
             {TILE_LABELS.map(([field, label]) => (
-              <div className="stat-tile" key={label}>
+              <div
+                className="stat-tile"
+                key={label}
+                // v2 hover ripple: rings radiate from the pointer (CSS reads --mx/--my).
+                onMouseMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty("--mx", `${e.clientX - b.left}px`); e.currentTarget.style.setProperty("--my", `${e.clientY - b.top}px`); }}
+              >
                 <div className="n">{t?.[field] ?? "—"}</div>
                 <div className="l">{label}</div>
                 {field === "conv" && (t?.convIn ?? 0) > 0 && (

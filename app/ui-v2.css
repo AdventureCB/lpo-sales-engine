@@ -228,6 +228,56 @@ html[data-ui="v2"] .tooltip {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 
+/* ── Scoreboard rep blocks: framed per rep, 10 equal tiles ───────────────── */
+html[data-ui="v2"] .repline.repblock {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 16px 16px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, rgba(22, 29, 39, 0.55), rgba(15, 20, 27, 0.45));
+  box-shadow: var(--shadow-1);
+  position: relative;
+}
+html[data-ui="v2"] .repline.repblock::before {
+  content: ""; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 3px;
+  background: var(--rep-color, var(--accent-2)); box-shadow: 0 0 12px var(--rep-color, var(--accent-2)); opacity: 0.9;
+}
+html[data-ui="v2"] .repline.repblock .who {
+  grid-column: 1 / -1; grid-row: auto;
+  font-size: 15px; font-weight: 680; letter-spacing: -0.01em; padding: 0 0 4px 2px;
+}
+html[data-ui="v2"] .repline.repblock .who .avatar { width: 28px; height: 28px; font-size: 12px; }
+html[data-ui="v2"] .repline.repblock .stat-tile {
+  min-height: 94px; height: 100%;
+  display: flex; flex-direction: column; justify-content: center;
+  padding: 12px 14px;
+}
+html[data-ui="v2"] .repline.repblock .stat-tile .n { font-size: 26px; line-height: 1.1; }
+html[data-ui="v2"] .repline.repblock .stat-tile .d { min-height: 0; }
+html[data-ui="v2"] .repline.repblock .stat-tile > * { position: relative; z-index: 1; }
+
+/* Hover ripple: soft rings radiate outward from the pointer across the tile
+   background. No transforms on text — the rings live on a pseudo-element
+   behind the content. */
+html[data-ui="v2"] .stat-tile::before {
+  content: ""; position: absolute; left: var(--mx, 50%); top: var(--my, 50%);
+  width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%;
+  border: 1.5px solid rgba(56, 189, 248, 0.0);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.10) 0%, rgba(56, 189, 248, 0.0) 70%);
+  opacity: 0; pointer-events: none; z-index: 0;
+}
+html[data-ui="v2"] .stat-tile:hover::before { animation: v2ripple 2.8s ease-out infinite; }
+@keyframes v2ripple {
+  0%   { transform: scale(0.4); opacity: 0.55; border-color: rgba(56, 189, 248, 0.35); }
+  60%  { opacity: 0.22; }
+  100% { transform: scale(22); opacity: 0; border-color: rgba(56, 189, 248, 0.0); }
+}
+html[data-ui="v2"] .stat-tile:hover { border-color: rgba(56, 189, 248, 0.22); }
+@media (prefers-reduced-motion: reduce) { html[data-ui="v2"] .stat-tile:hover::before { animation: none; } }
+@media (max-width: 900px) { html[data-ui="v2"] .repline.repblock { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 /* ── Controls ────────────────────────────────────────────────────────────── */
 html[data-ui="v2"] .btn {
   font-size: 13.5px; font-weight: 620; letter-spacing: -0.005em; border-radius: 10px; padding: 9px 16px;
@@ -383,3 +433,7 @@ html[data-ui="v2"][data-theme="light"] {
   --series-parker: #059669;
   --series-logan: #b45309;
 }
+
+html[data-ui="v2"][data-theme="light"] .repline.repblock { background: linear-gradient(180deg, #ffffff, #f8fafc); border-color: rgba(15, 23, 34, 0.08); }
+html[data-ui="v2"][data-theme="light"] .stat-tile::before { background: radial-gradient(circle, rgba(2, 132, 199, 0.10) 0%, rgba(2, 132, 199, 0) 70%); }
+html[data-ui="v2"][data-theme="light"] .stat-tile:hover { border-color: rgba(2, 132, 199, 0.3); }
