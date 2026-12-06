@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { newOutboundCall, setOutboundHandler, hangupOutbound } from "./phoneClient";
+import { useTextsLive } from "./textsLive";
 import { INTERESTS } from "./interests";
 import { combineDue, timedIso } from "@/lib/allday";
 import { TimeSelect } from "./TimeSelect";
@@ -307,15 +308,17 @@ export function DealDetailView({
     void load();
   }, [load]);
 
-  // Keep the timeline live — inbound texts/calls land via webhook, so a
-  // gentle refresh surfaces replies without a manual reload. Skips hidden tabs.
+  // Keep the timeline live — inbound texts land via webhook; the Realtime
+  // doorbell refetches on any inbound text, and the poll (120s live / 30s
+  // otherwise) is the safety net. Skips hidden tabs.
+  const live = useTextsLive((p) => { if (p.dir === "incoming") void load(); });
   useEffect(() => {
     const iv = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void load();
-    }, 30_000);
+    }, live ? 120_000 : 30_000);
     return () => clearInterval(iv);
-  }, [load]);
+  }, [load, live]);
 
   // Embedded mode: the dialer renders the profile's summary + confidence itself,
   // so the DealProfileSection isn't mounted here — own its silent auto-build and

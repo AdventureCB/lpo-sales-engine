@@ -467,6 +467,9 @@ main:has(.tx-workspace) { max-width: none; padding-top: 18px; padding-bottom: 18
 .tx-chip.gold { color: #f5b301; border-color: rgba(245, 179, 1, 0.4); }
 .tx-chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .tx-chip.hot { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.tx-live { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+.tx-live.on { color: var(--good); }
+.tx-keys { display: flex; gap: 6px; align-items: center; }
 .tx-filters { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--border-soft); }
 .tx-filters > button { border: 1px solid var(--border-soft); background: none; color: var(--text-3); font: inherit; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; cursor: pointer; }
 .tx-filters > button.active { color: var(--text-1); border-color: var(--accent); background: var(--accent-soft); }

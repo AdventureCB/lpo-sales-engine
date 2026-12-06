@@ -7,6 +7,7 @@ import { useRoster } from "./useRoster";
 import { setDraft, pinChat } from "./chatDockStore";
 import { newOutboundCall } from "./phoneClient";
 import { NavIcon } from "./NavIcon";
+import { useTextsLive } from "./textsLive";
 
 /**
  * Texts workspace (Kyle 12/5): three panes — conversations, the open thread,
@@ -65,7 +66,9 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const loadThreads = useCallback(() =>
     fetch(`/api/texts${isAdmin && repSel ? `?rep=${encodeURIComponent(repSel)}` : ""}`).then((r) => (r.ok ? r.json() : null)).then((d) => d && setThreads(d.threads)).catch(() => {}),
   [isAdmin, repSel]);
-  useEffect(() => { void loadThreads(); const iv = setInterval(() => { if (!document.hidden) void loadThreads(); }, 5_000); return () => clearInterval(iv); }, [loadThreads]);
+  // Realtime doorbell (00201): any text/scheduled change refetches the list; the poll is a safety net (60s live, 5s otherwise).
+  const live = useTextsLive(() => void loadThreads());
+  useEffect(() => { void loadThreads(); const iv = setInterval(() => { if (!document.hidden) void loadThreads(); }, live ? 60_000 : 5_000); return () => clearInterval(iv); }, [loadThreads, live]);
 
   // Context + AI read for the open thread.
   useEffect(() => {
@@ -211,7 +214,7 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
             </div>
           ))}
         </div>
-        <div className="tx-keys">j/k move · Enter open · e done · s star · z snooze 4h</div>
+        <div className="tx-keys">j/k move · Enter open · e done · s star · z snooze 4h <span className={`tx-live${live ? " on" : ""}`} title={live ? "Live: new texts appear instantly" : "Reconnecting — refreshing every few seconds meanwhile"}>● {live ? "live" : "polling"}</span></div>
       </aside>
 
       {/* ── Centre: the conversation ── */}

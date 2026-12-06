@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { openChat } from "./chatDockStore";
+import { subscribeTextsLive, subscribeTextsLiveStatus } from "./textsLive";
 
 interface Banner {
   key: string;
@@ -77,11 +78,24 @@ export function InboundTextWatcher() {
       } catch {}
     };
 
-    const iv = setInterval(() => void poll(), 15_000);
+    // Doorbell: an inbound ping polls right away (debounced); while the socket
+    // is live the interval is only a safety net.
+    let iv: ReturnType<typeof setInterval> | null = null;
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const arm = (live: boolean) => { if (iv) clearInterval(iv); iv = setInterval(() => void poll(), live ? 120_000 : 15_000); };
+    const unsubPing = subscribeTextsLive((p) => {
+      if (p.dir !== "incoming" && p.dir !== "sync") return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => void poll(), 400);
+    });
+    const unsubStatus = subscribeTextsLiveStatus(arm);
     void poll();
     return () => {
       stop = true;
-      clearInterval(iv);
+      if (iv) clearInterval(iv);
+      if (debounce) clearTimeout(debounce);
+      unsubPing();
+      unsubStatus();
     };
   }, []);
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fillPlaceholders } from "@/lib/placeholders";
+import { useTextsLive } from "./textsLive";
 
 interface Msg {
   id: string;
@@ -167,15 +168,18 @@ export function ChatWindow({
     [phone]
   );
 
+  // Realtime doorbell: refetch when THIS conversation changes (or on a
+  // (re)join / tab-visible sync). The poll below is only a safety net while live.
+  const live = useTextsLive((p) => { if (!p.phone || p.phone === phone) void load(); });
   useEffect(() => {
     setMessages(null);
     void load();
     const iv = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void load();
-    }, embedded ? 4_000 : 8_000);
+    }, live ? 60_000 : embedded ? 4_000 : 8_000);
     return () => clearInterval(iv);
-  }, [load, embedded]);
+  }, [load, embedded, live]);
 
   // Surface inbound count so a minimized tab can badge unread.
   const incomingCount = (messages ?? []).filter((m) => m.direction === "incoming").length;
