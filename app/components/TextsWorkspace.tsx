@@ -264,7 +264,7 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
                 <div className="tx-kv">{[ctx.deal.stage, ctx.deal.source, ctx.deal.owner ? `owner ${ctx.deal.owner}` : null].filter(Boolean).join(" · ")}</div>
                 {ctx.deal.truck && <div className="tx-kv">🛻 {ctx.deal.truck}</div>}
                 {ctx.deal.value != null && ctx.deal.value > 0 && <div className="tx-kv">{usd(ctx.deal.value)}</div>}
-                {ctx.profile?.nextAction && <div className="tx-kv" style={{ color: "var(--text-2)", marginTop: 4 }}>Next: {ctx.profile.nextAction}</div>}
+                {ctx.profile?.summary && <div className="tx-kv" style={{ color: "var(--text-2)", marginTop: 6, lineHeight: 1.45 }}>{String(ctx.profile.summary).slice(0, 420)}</div>}
               </div>
             )}
             {(ctx.tasks?.length ?? 0) > 0 && (

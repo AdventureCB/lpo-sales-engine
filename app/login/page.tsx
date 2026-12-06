@@ -51,7 +51,7 @@ export default function LoginPage() {
             width: 32,
             height: 32,
             borderRadius: 8,
-            background: "var(--accent)",
+            background: "#1c1f24",
             display: "grid",
             placeItems: "center",
             fontSize: 16,

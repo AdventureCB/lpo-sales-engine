@@ -85,7 +85,7 @@ html[data-ui="v2"] aside.sidenav {
 }
 html[data-ui="v2"] .logo { font-size: 13px; letter-spacing: 0.14em; padding: 0 6px 10px; }
 html[data-ui="v2"] .logo .mark {
-  width: 34px; height: 34px; border-radius: 10px; background: #fff; overflow: hidden;
+  width: 34px; height: 34px; border-radius: 10px; background: #1c1f24; overflow: hidden;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 22px rgba(56, 189, 248, 0.25);
 }
 html[data-ui="v2"] .logo .mark img { width: 100%; height: 100%; display: block; object-fit: cover; }
