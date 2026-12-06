@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { NavIcon } from "./NavIcon";
 
 /** Light/dark toggle. Persists to localStorage; the <head> script applies the
  *  saved theme before paint so there's no flash on load. */
@@ -22,8 +23,8 @@ export function ThemeToggle() {
   }
 
   return (
-    <button className="theme-toggle" onClick={toggle} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
-      {theme === "dark" ? "☀️ Light" : "🌙 Dark"}
+    <button className="sidebtn" onClick={toggle} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} aria-label="Toggle light / dark">
+      <NavIcon name={theme === "dark" ? "sun" : "moon"} size={17} />
     </button>
   );
 }

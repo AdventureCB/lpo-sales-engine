@@ -3,6 +3,8 @@
 import { createBrowserClient } from "@supabase/ssr";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { NavIcon } from "./NavIcon";
 
 export function UserChip({ name, role }: { name: string; role: string }) {
   const router = useRouter();
@@ -13,12 +15,6 @@ export function UserChip({ name, role }: { name: string; role: string }) {
       .then(setGmail)
       .catch(() => {});
   }, []);
-  const initials = name
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
 
   const signOut = async () => {
     const supabase = createBrowserClient(
@@ -32,8 +28,8 @@ export function UserChip({ name, role }: { name: string; role: string }) {
 
   return (
     <div className="userchip">
-      <span>
-        {name} · {role === "admin" ? "Admin" : "Rep"}
+      <span className="userchip-name" title={`${name} · ${role === "admin" ? "Admin" : "Rep"}`}>
+        {name} <small>{role === "admin" ? "Admin" : "Rep"}</small>
       </span>
       {gmail?.configured && !gmail.connected && (
         <a
@@ -50,15 +46,8 @@ export function UserChip({ name, role }: { name: string; role: string }) {
           ✉️ ✓
         </span>
       )}
-      <div className="avatar" style={{ background: "var(--accent)" }}>{initials}</div>
-      <button
-        className="btn ghost"
-        style={{ padding: "5px 10px", fontSize: 13 }}
-        onClick={signOut}
-        title="Sign out"
-      >
-        Sign out
-      </button>
+      <Link href="/settings/profile" className="sidebtn sm" title="My profile" aria-label="My profile"><NavIcon name="gear" size={15} /></Link>
+      <button className="sidebtn sm" onClick={signOut} title="Sign out" aria-label="Sign out"><NavIcon name="logout" size={15} /></button>
     </div>
   );
 }

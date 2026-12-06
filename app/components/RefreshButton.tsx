@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { NavIcon } from "./NavIcon";
 
 /**
  * Reload control for the desktop companion (a Tauri window has no browser
@@ -20,13 +21,8 @@ export function RefreshButton() {
   }, []);
 
   return (
-    <button
-      className="btn ghost"
-      style={{ padding: "5px 10px", fontSize: 14 }}
-      onClick={() => window.location.reload()}
-      title="Refresh (⌘R)"
-    >
-      ⟳
+    <button className="sidebtn" onClick={() => window.location.reload()} title="Refresh (⌘R)" aria-label="Refresh">
+      <NavIcon name="refresh" size={17} />
     </button>
   );
 }

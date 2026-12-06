@@ -12,7 +12,7 @@ import { OutboxNavBadge } from "./OutboxNavBadge";
  *   - Pipeline   finding and working deals
  *   - Analytics  (admin) read-only insight pages, most-used first
  *   - Admin      (admin) team ops
- *   - Settings   collapsed by default
+ *   - (Settings pages live under Admin; My Profile is the ⚙ in the footer)
  * Monochrome line icons instead of emoji; a type-to-jump filter at the top;
  * groups remember open/closed per machine and auto-open around the active page.
  * The v1 nav is untouched — this is rendered alongside it and swapped by CSS.
@@ -43,6 +43,7 @@ const GROUPS: Group[] = [
     { label: "Demo Finder", href: "/demo-finder", icon: "tent" },
     { label: "WhatsApp", href: "/whatsapp", icon: "whatsapp" },
     { label: "Tools", href: "/tools", icon: "wrench" },
+    { label: "Campaign settings", href: "/settings/campaigns", icon: "megaphone" },
   ] },
   { key: "analytics", title: "Analytics", adminOnly: true, items: [
     { label: "Overview", href: "/analytics", icon: "chart" },
@@ -60,17 +61,14 @@ const GROUPS: Group[] = [
     { label: "Quality", href: "/quality", icon: "shield" },
     { label: "Engagement", href: "/engagement", icon: "activity" },
     { label: "Commissions", href: "/commissions", icon: "percent" },
-  ] },
-  { key: "settings", title: "Settings", collapsedByDefault: true, items: [
-    { label: "My Profile", href: "/settings/profile", icon: "user" },
-    { label: "Users", href: "/settings/users", icon: "users", adminOnly: true },
-    { label: "Phone & Goals", href: "/settings/phone", icon: "sliders", adminOnly: true },
-    { label: "CRM", href: "/settings/crm", icon: "database", adminOnly: true },
-    { label: "Intake & routing", href: "/settings/intake", icon: "merge", adminOnly: true },
-    { label: "AI Profiler", href: "/settings/profiler", icon: "brain", adminOnly: true },
-    { label: "Comms", href: "/settings/comms", icon: "message", adminOnly: true },
-    { label: "Booking", href: "/settings/booking", icon: "calendar", adminOnly: true },
-    { label: "Campaigns", href: "/settings/campaigns", icon: "megaphone" },
+    // Settings (12/5: no separate Settings group — My Profile is the ⚙ in the footer)
+    { label: "Users", href: "/settings/users", icon: "users" },
+    { label: "Phone & Goals", href: "/settings/phone", icon: "sliders" },
+    { label: "CRM settings", href: "/settings/crm", icon: "database" },
+    { label: "Intake & routing", href: "/settings/intake", icon: "merge" },
+    { label: "AI Profiler", href: "/settings/profiler", icon: "brain" },
+    { label: "Comms", href: "/settings/comms", icon: "message" },
+    { label: "Booking", href: "/settings/booking", icon: "calendar" },
   ] },
 ];
 

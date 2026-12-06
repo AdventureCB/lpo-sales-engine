@@ -1,5 +1,7 @@
 "use client";
 
+import { NavIcon } from "./NavIcon";
+
 /**
  * ⧉ Open a second app window (CRM, aux mode: no softphone, page-locked
  * against the main window). Companion: native window via open_url_window
@@ -18,13 +20,8 @@ export function NewWindowButton() {
     }
   };
   return (
-    <button
-      className="btn ghost"
-      style={{ padding: "5px 10px", fontSize: 14 }}
-      onClick={open}
-      title="Open a second window (CRM lookup — phone stays in this window)"
-    >
-      ⧉
+    <button className="sidebtn" onClick={open} title="Open a second window (CRM lookup — phone stays in this window)" aria-label="Open a second window">
+      <NavIcon name="window" size={17} />
     </button>
   );
 }

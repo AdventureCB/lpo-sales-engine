@@ -5,7 +5,6 @@ import { NewWindowButton } from "./NewWindowButton";
 import { NavGroup } from "./NavGroup";
 import { NotificationBell } from "./NotificationBell";
 import { OutboxNavBadge } from "./OutboxNavBadge";
-import { UiPreviewToggle } from "./UiPreviewToggle";
 import { SideNavV2 } from "./SideNavV2";
 import { ThemeToggle } from "./ThemeToggle";
 import { ChatDock } from "./ChatDock";
@@ -144,10 +143,11 @@ export function AppShell({
               <span>Team view</span>
             </div>
           )}
-          <NewWindowButton />
-          <RefreshButton />
-          <ThemeToggle />
-          {isAdmin && <UiPreviewToggle />}
+          <div className="sidebtns">
+            <NewWindowButton />
+            <RefreshButton />
+            <ThemeToggle />
+          </div>
         </div>
       </aside>
       <main>{children}</main>

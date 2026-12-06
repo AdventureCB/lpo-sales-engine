@@ -110,11 +110,13 @@ html[data-ui="v2"] .deskaway.pick, html[data-ui="v2"] .deskaway.on { background:
 html[data-ui="v2"] .deskaway.on { border-color: rgba(255, 170, 60, 0.4); background: linear-gradient(180deg, rgba(255, 170, 60, 0.12), rgba(255, 170, 60, 0.05)); }
 html[data-ui="v2"] .sidefoot { border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 12px; gap: 8px; }
 html[data-ui="v2"] .userchip { font-size: 13px; }
-html[data-ui="v2"] .avatar { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3px rgba(255, 255, 255, 0.1); }
-html[data-ui="v2"] .theme-toggle {
-  background: var(--glass); border-color: rgba(255, 255, 255, 0.08); border-radius: 9px; font-size: 12.5px;
-}
-html[data-ui="v2"] .theme-toggle:hover { background: var(--glass-strong); }
+html[data-ui="v2"] .sidebtn { background: var(--glass); border-color: rgba(255, 255, 255, 0.08); border-radius: 10px; color: var(--text-2); }
+html[data-ui="v2"] .sidebtn .nav-ico { opacity: 0.8; }
+html[data-ui="v2"] .sidebtn:hover { background: var(--glass-strong); color: var(--text-1); }
+html[data-ui="v2"] .sidebtn:hover .nav-ico { opacity: 1; }
+html[data-ui="v2"] .sidebtn.sm { background: transparent; border-color: transparent; }
+html[data-ui="v2"] .sidebtn.sm:hover { background: var(--glass-strong); }
+html[data-ui="v2"] .sidebtns .sidebtn { flex: 1; }
 
 /* ── v2 nav (swaps in for the default nav) ───────────────────────────────── */
 html[data-ui="v2"] .nav-v1 { display: none; }
