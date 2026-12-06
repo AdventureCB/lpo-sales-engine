@@ -262,6 +262,7 @@ export function ChatWindow({
         {(messages ?? []).map((m) => (
           <div
             key={m.id}
+            className={`msg ${m.direction === "outgoing" ? "out" : "in"}`}
             style={{
               alignSelf: m.direction === "outgoing" ? "flex-end" : "flex-start",
               maxWidth: "80%",
@@ -288,7 +289,7 @@ export function ChatWindow({
           </div>
         ))}
       </div>
-      <div style={{ padding: 8, borderTop: "1px solid var(--border-soft)", position: "relative" }}>
+      <div className="composer" style={{ padding: 8, borderTop: "1px solid var(--border-soft)", position: "relative" }}>
         {optedOutPrompt && (
           <div style={{ background: "var(--surface-2)", border: "1px solid var(--border-soft)", borderRadius: 10, padding: "10px 12px", marginBottom: 8 }}>
             <div style={{ fontSize: 12.5, color: "var(--crit)", fontWeight: 700, marginBottom: 6 }}>
