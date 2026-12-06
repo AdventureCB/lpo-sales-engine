@@ -496,6 +496,18 @@ main:has(.tx-workspace) { max-width: none; padding-top: 18px; padding-bottom: 18
 .tx-chip.gold { color: #f5b301; border-color: rgba(245, 179, 1, 0.4); }
 .tx-chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .tx-chip.hot { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* Email inbox (reuses the texts workspace shell) */
+.ib-msg { border: 1px solid var(--border-soft); border-radius: 12px; padding: 10px 12px; background: var(--surface-2); max-width: 92%; }
+.ib-msg.out { align-self: flex-end; background: var(--accent-soft); }
+.ib-msg.note { border-style: dashed; background: transparent; opacity: 0.9; }
+.ib-msg-head { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--text-3); margin-bottom: 6px; flex-wrap: wrap; }
+.ib-msg-head b { color: var(--text-2); }
+.ib-body { font-size: 13.5px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+.ib-body.html { white-space: normal; }
+.ib-body.html img { max-width: 100%; }
+.ib-body.html blockquote { border-left: 2px solid var(--border-soft); margin: 6px 0; padding-left: 10px; color: var(--text-3); }
+.ib-att { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; border: 1px solid var(--border-soft); border-radius: 8px; padding: 2px 8px; margin: 4px 4px 0 0; color: var(--text-2); text-decoration: none; }
+.ib-compose textarea { width: 100%; min-height: 110px; resize: vertical; font: inherit; font-size: 13.5px; }
 .tx-live { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
 .tx-live.on { color: var(--good); }
 .tx-keys { display: flex; gap: 6px; align-items: center; }

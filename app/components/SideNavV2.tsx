@@ -28,6 +28,7 @@ const GROUPS: Group[] = [
   { key: "today", title: "Today", items: [
     { label: "Dialer", href: "/dialer", icon: "phone" },
     { label: "Texts", href: "/texts", icon: "message" },
+    { label: "Inbox", href: "/inbox", icon: "inbox", hint: "team@ email" },
     { label: "Call log", href: "/call-log", icon: "clock" },
     { label: "Hot List", href: "/hot-list", icon: "flame" },
     { label: "Sprint Lists", href: "/lists", icon: "list" },

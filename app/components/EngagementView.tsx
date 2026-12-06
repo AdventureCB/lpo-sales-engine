@@ -56,6 +56,7 @@ const SURFACES: Record<string, { label: string; color: string }> = {
   "/lists": { label: "Sprint lists", color: "#3d7cc9" },
   "/hot-list": { label: "Hot list", color: "#2f64a3" },
   "/texts": { label: "Texting", color: "#8e6ae0" },
+  "/inbox": { label: "Email inbox", color: "#7a5cc9" },
   "/crm": { label: "CRM list", color: "#b0a79a" },
   "/calendar": { label: "Calendar", color: "#a29782" },
 };
