@@ -66,6 +66,20 @@ export function openChat(opts: { phone: string; name?: string | null; dealId?: s
   persist();
 }
 
+/** Push text into an open conversation's composer (suggested reply, slash result). */
+export function setDraft(phone: string, draft: string): void {
+  hydrate();
+  const c = chats.find((x) => x.phone === phone);
+  if (c) { c.draft = draft; persist(); }
+  else draftListeners.forEach((fn) => fn(phone, draft));
+}
+const draftListeners = new Set<(phone: string, draft: string) => void>();
+/** Windows not in the dock (the Texts workspace) listen here. */
+export function subscribeDrafts(fn: (phone: string, draft: string) => void): () => void {
+  draftListeners.add(fn);
+  return () => { draftListeners.delete(fn); };
+}
+
 /** Read-and-clear a session's pre-filled draft (AI-suggested text). */
 export function consumeDraft(phone: string): string | null {
   hydrate();

@@ -31,13 +31,16 @@ export async function GET(req: Request) {
   const readByPhone = new Map<string, string>();
   const doneByPhone = new Map<string, { at: string; through: string }>();
   const favs = new Set<string>();
+  const snoozeByPhone = new Map<string, string>();
   if (phones.length > 0) {
-    const [{ data: resolved }, { data: reads }, { data: dones }, { data: favRows }] = await Promise.all([
+    const [{ data: resolved }, { data: reads }, { data: dones }, { data: favRows }, { data: snoozes }] = await Promise.all([
       db.rpc("contacts_by_phones", { p_phones: phones }),
       db.from("sms_thread_reads").select("peer_phone, read_at").eq("user_email", user.email).in("peer_phone", phones),
       db.from("sms_thread_done").select("peer_phone, done_at, done_through_at").eq("user_email", user.email).in("peer_phone", phones),
       db.from("sms_thread_favorites").select("peer_phone").eq("user_email", user.email).in("peer_phone", phones),
+      db.from("sms_thread_snooze").select("peer_phone, until_at").eq("user_email", user.email).in("peer_phone", phones).gt("until_at", new Date().toISOString()),
     ]);
+    for (const r of snoozes ?? []) snoozeByPhone.set(r.peer_phone, r.until_at);
     for (const r of resolved ?? []) contactByPhone.set(r.phone, r);
     for (const r of reads ?? []) readByPhone.set(r.peer_phone, r.read_at);
     for (const r of dones ?? []) doneByPhone.set(r.peer_phone, { at: r.done_at, through: r.done_through_at });
@@ -54,6 +57,8 @@ export async function GET(req: Request) {
         done: !!dn && Date.parse(t.last_at) <= Date.parse(dn.through) + 1000,
         doneAt: dn && Date.parse(t.last_at) <= Date.parse(dn.through) + 1000 ? dn.at : null,
         favorite: favs.has(t.peer_phone),
+        // Snoozed until a time — hidden from "Needs reply" until then, unless a NEWER inbound arrives.
+        snoozedUntil: snoozeByPhone.has(t.peer_phone) && !(t.last_direction === "incoming" && t.last_at > (snoozeByPhone.get(t.peer_phone) ?? "")) && Date.parse(t.last_at) < Date.now() ? snoozeByPhone.get(t.peer_phone) : null,
         phone: t.peer_phone,
         lastAt: t.last_at,
         lastInboundAt: t.last_inbound_at ?? null,
@@ -74,15 +79,22 @@ export async function GET(req: Request) {
 
 /** Mark a thread read for this user: POST { phone } (called on open/view).
  *  Done checkbox: POST { phone, done: true, lastAt } / { phone, done: false }.
- *  Favorite star: POST { phone, favorite: true|false }. */
+ *  Favorite star: POST { phone, favorite: true|false }.
+ *  Snooze: POST { phone, snoozeUntil: ISO } / { phone, snoozeUntil: null }. */
 export async function POST(req: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  let body: { phone?: string; done?: boolean; lastAt?: string; favorite?: boolean } = {};
+  let body: { phone?: string; done?: boolean; lastAt?: string; favorite?: boolean; snoozeUntil?: string | null } = {};
   try {
     body = await req.json();
   } catch {}
   if (!body.phone) return NextResponse.json({ error: "phone required" }, { status: 400 });
+  if (body.snoozeUntil !== undefined) {
+    const db = supabaseAdmin();
+    if (!body.snoozeUntil) await db.from("sms_thread_snooze").delete().eq("user_email", user.email).eq("peer_phone", body.phone);
+    else if (Number.isFinite(Date.parse(body.snoozeUntil))) await db.from("sms_thread_snooze").upsert({ user_email: user.email, peer_phone: body.phone, until_at: new Date(body.snoozeUntil).toISOString() }, { onConflict: "user_email,peer_phone" });
+    return NextResponse.json({ ok: true });
+  }
   if (typeof body.favorite === "boolean") {
     const db = supabaseAdmin();
     if (body.favorite) await db.from("sms_thread_favorites").upsert({ user_email: user.email, peer_phone: body.phone }, { onConflict: "user_email,peer_phone" });

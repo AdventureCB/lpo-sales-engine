@@ -419,3 +419,17 @@ html[data-ui="v2"][data-theme="light"] {
 html[data-ui="v2"][data-theme="light"] .repline.repblock { background: linear-gradient(180deg, #ffffff, #f8fafc); border-color: rgba(15, 23, 34, 0.08); }
 html[data-ui="v2"][data-theme="light"] .stat-tile::before { background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), rgba(2, 132, 199, 0.12), rgba(2, 132, 199, 0.04) 45%, transparent 70%); }
 html[data-ui="v2"][data-theme="light"] .stat-tile:hover { border-color: rgba(2, 132, 199, 0.3); }
+
+/* Texts workspace in the v2 skin */
+html[data-ui="v2"] .tx-list, html[data-ui="v2"] .tx-chat, html[data-ui="v2"] .tx-rail { background: linear-gradient(180deg, rgba(22, 29, 39, 0.92), rgba(15, 20, 27, 0.92)); border-color: rgba(255, 255, 255, 0.07); box-shadow: var(--shadow-1); }
+html[data-ui="v2"] .tx-search { background: rgba(0, 0, 0, 0.28); border-color: rgba(255, 255, 255, 0.09); }
+html[data-ui="v2"] .tx-search:focus-within { border-color: rgba(56, 189, 248, 0.6); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14); }
+html[data-ui="v2"] .tx-thread.open { background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), rgba(56, 189, 248, 0.03)); }
+html[data-ui="v2"] .tx-assist { background: rgba(0, 0, 0, 0.18); }
+html[data-ui="v2"] .tx-reply { background: var(--glass-strong); border-color: rgba(255, 255, 255, 0.1); }
+html[data-ui="v2"] .tx-card { background: var(--glass); border-color: rgba(255, 255, 255, 0.07); }
+html[data-ui="v2"] .tx-summary { background: rgba(56, 189, 248, 0.1); border-color: rgba(56, 189, 248, 0.3); }
+html[data-ui="v2"][data-theme="light"] .tx-list, html[data-ui="v2"][data-theme="light"] .tx-chat, html[data-ui="v2"][data-theme="light"] .tx-rail { background: #fff; border-color: rgba(15, 23, 34, 0.08); }
+html[data-ui="v2"][data-theme="light"] .tx-search { background: #fff; border-color: rgba(15, 23, 34, 0.14); }
+html[data-ui="v2"][data-theme="light"] .tx-assist { background: #f6f8fb; }
+html[data-ui="v2"][data-theme="light"] .tx-reply, html[data-ui="v2"][data-theme="light"] .tx-card { background: #f6f8fb; border-color: rgba(15, 23, 34, 0.08); }

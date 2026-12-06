@@ -434,3 +434,60 @@ html[data-theme="light"] ::selection { background: rgba(207, 82, 39, 0.20); }
 
 /* v2 sidebar is rendered alongside the default nav and swapped by the skin. */
 .nav-v2 { display: none; }
+
+/* ── Texts workspace (three panes) ─────────────────────────────────────── */
+main:has(.tx-workspace) { max-width: none; padding-top: 18px; padding-bottom: 18px; }
+.tx-workspace { display: grid; grid-template-columns: 340px minmax(0, 1fr) 300px; gap: 14px; height: calc(100vh - 36px); min-height: 520px; }
+.tx-list, .tx-chat, .tx-rail { background: var(--surface-1); border: 1px solid var(--border-soft); border-radius: var(--radius); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tx-list-head { display: flex; gap: 8px; padding: 10px 10px 8px; align-items: center; }
+.tx-search { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px; color: var(--text-3); }
+.tx-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text-1); font: inherit; font-size: 13.5px; }
+.tx-tabs { display: flex; gap: 4px; align-items: center; padding: 0 10px 8px; border-bottom: 1px solid var(--border-soft); }
+.tx-tabs > button { border: 0; background: none; color: var(--text-3); font: inherit; font-size: 12.5px; font-weight: 650; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+.tx-tabs > button.active { background: var(--surface-3); color: var(--text-1); }
+.tx-threads { flex: 1; overflow-y: auto; }
+.tx-section { display: flex; align-items: center; gap: 6px; padding: 10px 12px 4px; font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); font-weight: 750; }
+.tx-section span { background: var(--surface-3); border-radius: 999px; padding: 0 7px; font-size: 10.5px; }
+.tx-section em { font-style: normal; text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: auto; }
+.tx-thread { display: flex; gap: 10px; padding: 10px 12px; cursor: pointer; border-left: 3px solid transparent; }
+.tx-thread:hover { background: var(--surface-2); }
+.tx-thread.open { background: var(--accent-2-soft); border-left-color: var(--accent-2); }
+.tx-thread.needs .tx-wait { color: var(--warn); font-weight: 700; }
+.tx-avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 12.5px; font-weight: 700; flex-shrink: 0; }
+.tx-avatar.lg { width: 38px; height: 38px; font-size: 13.5px; }
+.tx-main { flex: 1; min-width: 0; }
+.tx-row1 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.tx-row1 b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; box-shadow: 0 0 8px var(--accent); }
+.tx-time { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.tx-row2 { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.tx-you { color: var(--text-2); }
+.tx-row3 { display: flex; gap: 5px; margin-top: 4px; flex-wrap: wrap; }
+.tx-chip { font-size: 11px; color: var(--text-3); border: 1px solid var(--border-soft); border-radius: 6px; padding: 0 6px; white-space: nowrap; }
+.tx-chip.gold { color: #f5b301; border-color: rgba(245, 179, 1, 0.4); }
+.tx-keys { font-size: 11px; color: var(--text-3); padding: 6px 12px; border-top: 1px solid var(--border-soft); }
+.tx-chat { position: relative; }
+.tx-chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); }
+.tx-chat-name { font-weight: 700; font-size: 15px; }
+.tx-chat-sub { font-size: 12px; color: var(--text-3); }
+.tx-chat-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.tx-chat-actions .btn { padding: 5px 10px; font-size: 12.5px; }
+.tx-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 6px; color: var(--text-3); font-size: 14px; }
+.tx-empty small { font-size: 12.5px; }
+.tx-assist { border-top: 1px solid var(--border-soft); padding: 10px 12px; background: var(--surface-2); }
+.tx-assist-head { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); font-weight: 750; margin-bottom: 6px; }
+.tx-temp { text-transform: none; letter-spacing: 0; font-weight: 700; font-size: 11.5px; border-radius: 999px; padding: 1px 8px; background: var(--surface-3); }
+.tx-temp.hot { color: #fff; background: var(--accent); } .tx-temp.warm { color: var(--warn); } .tx-temp.cool, .tx-temp.cold { color: var(--text-3); }
+.tx-intent { font-size: 12.5px; color: var(--text-2); margin-bottom: 6px; }
+.tx-replies { display: flex; gap: 8px; flex-wrap: wrap; }
+.tx-reply { flex: 1 1 200px; text-align: left; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; color: var(--text-1); cursor: pointer; line-height: 1.4; }
+.tx-reply:hover { border-color: var(--accent-2); background: var(--accent-2-soft); }
+.tx-rail { padding: 10px; gap: 10px; overflow-y: auto; }
+.tx-card { background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px; }
+.tx-card-h { font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); font-weight: 750; margin-bottom: 5px; }
+.tx-kv { font-size: 13px; color: var(--text-1); line-height: 1.45; }
+.tx-summary { border-color: var(--accent-2); background: var(--accent-2-soft); font-size: 13px; line-height: 1.45; }
+.tx-link { display: block; width: 100%; text-align: left; background: none; border: 1px solid var(--border-soft); border-radius: 8px; padding: 6px 9px; font: inherit; font-size: 12.5px; color: var(--accent-2); cursor: pointer; margin-top: 4px; }
+.tx-link:hover { background: var(--surface-3); }
+@media (max-width: 1100px) { .tx-workspace { grid-template-columns: 300px minmax(0, 1fr); } .tx-rail { display: none; } }
+@media (max-width: 760px) { .tx-workspace { grid-template-columns: 1fr; height: auto; } .tx-chat { min-height: 60vh; } }

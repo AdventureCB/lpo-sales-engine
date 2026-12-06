@@ -48,6 +48,8 @@ export function ChatWindow({
   hidden,
   onNewIncoming,
   header,
+  quickLinks,
+  embedded,
 }: {
   phone: string;
   name?: string | null;
@@ -56,9 +58,38 @@ export function ChatWindow({
   hidden?: boolean; // minimized in the dock: mounted (polling) but not shown
   onNewIncoming?: (incomingCount: number) => void;
   header?: React.ReactNode; // dock injects its minimize/popout/close buttons
+  quickLinks?: { booking?: string | null; savedBuilds?: string[]; quote?: string | null } | null; // for /book /build /quote
+  embedded?: boolean; // Texts workspace centre pane (not the dock): polls faster, listens for pushed drafts
 }) {
   const [messages, setMessages] = useState<Msg[] | null>(null);
   const [compose, setCompose] = useState("");
+  const [slashHint, setSlashHint] = useState<string | null>(null);
+
+  // Drafts pushed while open (suggested replies, slash results) — dock sessions
+  // via the store, workspace windows via the listener.
+  useEffect(() => {
+    let unsub: (() => void) | null = null;
+    import("./chatDockStore").then(({ subscribeChats, consumeDraft, subscribeDrafts }) => {
+      const a = subscribeChats(() => { const d = consumeDraft(phone); if (d) setCompose(d); });
+      const b = subscribeDrafts((p, d) => { if (p === phone) setCompose(d); });
+      unsub = () => { a(); b(); };
+    });
+    return () => { unsub?.(); };
+  }, [phone]);
+
+  // Slash commands: /book /build /quote /macro <name> — expanded on space or Enter.
+  const expandSlash = (text: string): string | null => {
+    const m = text.match(/(^|\s)\/(book|build|quote|macro)(?:\s+([^\s]+))?$/i);
+    if (!m) return null;
+    const cmd = m[2].toLowerCase();
+    let repl: string | null = null;
+    if (cmd === "book") repl = quickLinks?.booking ?? null;
+    else if (cmd === "build") repl = quickLinks?.savedBuilds?.[0] ?? null;
+    else if (cmd === "quote") repl = quickLinks?.quote ?? null;
+    else if (cmd === "macro" && m[3]) { const mac = macros.find((x) => x.name.toLowerCase().startsWith(m[3].toLowerCase())); repl = mac?.body ?? null; }
+    if (!repl) { setSlashHint(cmd === "macro" ? "No macro by that name" : `No ${cmd} link for this conversation`); setTimeout(() => setSlashHint(null), 2500); return null; }
+    return text.slice(0, m.index! + m[1].length) + repl;
+  };
 
   // Pre-filled AI draft (openChat({draft}) — e.g. Scripts & drafts "Use in
   // text chat"). Consumed once; never overwrites text the rep already typed.
@@ -104,9 +135,9 @@ export function ChatWindow({
     const iv = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void load();
-    }, 8_000);
+    }, embedded ? 4_000 : 8_000);
     return () => clearInterval(iv);
-  }, [load]);
+  }, [load, embedded]);
 
   // Surface inbound count so a minimized tab can badge unread.
   const incomingCount = (messages ?? []).filter((m) => m.direction === "incoming").length;
@@ -306,6 +337,7 @@ export function ChatWindow({
             ))}
           </div>
         )}
+        {slashHint && <div style={{ fontSize: 12, color: "var(--warn)", marginBottom: 4 }}>{slashHint}</div>}
         <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
           {macros.length > 0 && (
             <select
@@ -356,10 +388,16 @@ export function ChatWindow({
             rows={1}
             placeholder="Type a message…"
             value={compose}
-            onChange={(e) => setCompose(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.endsWith(" ")) { const x = expandSlash(v.trimEnd()); if (x !== null) { setCompose(x + " "); return; } }
+              setCompose(v);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
+                const x = expandSlash(compose.trimEnd());
+                if (x !== null) { setCompose(x); return; }
                 void send();
               }
             }}
