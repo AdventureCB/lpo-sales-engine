@@ -30,7 +30,15 @@ interface RepRow {
   cycles?: number;
   avgViewS?: number | null;
   avgWrapS?: number | null;
+  awayS?: number;
+  away?: Record<string, number>;
+  awaySessions?: { reason: string; note: string | null; startedAt: string; endedAt: string | null; s: number }[];
 }
+const AWAY_META: Record<string, { label: string; color: string }> = {
+  meeting: { label: "🗓 Meeting", color: "#c99a3a" },
+  showroom: { label: "🚙 Show room", color: "#e0b45a" },
+  other: { label: "⏱ Away (other)", color: "#a8863a" },
+};
 
 const COLORS = {
   talking: "#4cc44c",
@@ -227,8 +235,12 @@ export function EngagementView() {
               const m = toolMeta(tool, data?.toolLabels?.[tool]);
               return { key: `tool:${tool}`, label: m.label, s, color: m.color };
             }),
+          ...Object.entries(r.away ?? {})
+            .sort((a, b) => b[1] - a[1])
+            .map(([reason, s]) => ({ key: `away:${reason}`, label: AWAY_META[reason]?.label ?? `Away (${reason})`, s, color: AWAY_META[reason]?.color ?? "#a8863a" })),
           { key: "idle", label: "Idle", s: r.idleS, color: COLORS.idle },
         ];
+        const awayList = (r.awaySessions ?? []).filter((a) => a.s >= 60);
         const total = stack.reduce((a, x) => a + x.s, 0);
         const dialerActiveS = r.talkingS - r.inboundTalkS + r.dialingS + (r.surfaces?.["/dialer"] ?? 0);
         const pct = Math.min(r.engagedS / goalS, 1);
@@ -301,7 +313,23 @@ export function EngagementView() {
                       <b>{r.actions.scheduled}</b><span style={{ color: "var(--text-3)" }}> scheduled</span>
                     </span>
                   )}
+                  {(r.awayS ?? 0) > 0 && (
+                    <span title="Time logged away from the desk (meeting / showroom / other). Shown separately — not idle, not part of the calling goal">
+                      <span style={{ color: "var(--text-3)" }}>Away from desk </span>
+                      <b>{hm(r.awayS ?? 0)}</b>
+                      <span style={{ color: "var(--text-3)" }}> · working {hm(r.engagedS + (r.awayS ?? 0))} incl. away</span>
+                    </span>
+                  )}
                 </div>
+                {awayList.length > 0 && (
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, fontSize: 12 }}>
+                    {awayList.map((a, i) => (
+                      <span key={i} className="tx-chip" title={`${fmtClock(a.startedAt)}–${a.endedAt ? fmtClock(a.endedAt) : "now"}`} style={{ padding: "2px 8px", color: "var(--text-2)" }}>
+                        {AWAY_META[a.reason]?.label.split(" ")[0] ?? "⏱"} {a.reason === "other" && a.note ? a.note : AWAY_META[a.reason]?.label.replace(/^\S+\s/, "") ?? a.reason} · {hm(a.s)}{!a.endedAt ? " · running" : ""}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </>
             ) : (
               <p className="viewsub" style={{ margin: 0 }}>No activity recorded.</p>

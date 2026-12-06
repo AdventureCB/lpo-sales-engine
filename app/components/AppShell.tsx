@@ -10,6 +10,7 @@ import { SideNavV2 } from "./SideNavV2";
 import { ThemeToggle } from "./ThemeToggle";
 import { ChatDock } from "./ChatDock";
 import { InboundTextWatcher } from "./InboundTextWatcher";
+import { DeskAwayButton } from "./DeskAwayButton";
 import { PriorityFollowupWatcher } from "./PriorityFollowupWatcher";
 import { CallDock } from "./CallDock";
 import { ToolFocusWatcher } from "./ToolFocusWatcher";
@@ -102,11 +103,8 @@ export function AppShell({
   return (
     <div className="shell">
       <aside className="sidenav">
-        <div className="logo">
-          <div className="mark"><img src="/lp-mark.png" alt="" width={30} height={30} /></div>
-          <div>
-            LPO SALES ENGINE<small>Lone Peak Overland</small>
-          </div>
+        <div className="logo" title="LPO Sales Engine">
+          <div className="mark"><img src="/lp-mark.png" alt="LPO Sales Engine" width={56} height={56} /></div>
         </div>
         <nav className="nav-v1">
           {SECTIONS.map((section) => {
@@ -135,6 +133,8 @@ export function AppShell({
         </nav>
         {/* v2 skin: reorganised nav with line icons (swapped in by CSS; v1 nav stays for the default UI) */}
         <SideNavV2 active={active} isAdmin={isAdmin} />
+        {/* Pinned: the nav scrolls above it, this stays put (Kyle 12/5) */}
+        <DeskAwayButton />
         <div className="sidefoot">
           <NotificationBell />
           {user ? (

@@ -35,6 +35,11 @@ export interface RepEngagement {
   tools: Record<string, number>; // native tool windows (Gorgias/Shopify/…), companion 0.2.3+
   // What they produced: rep-authored records that day.
   actions: { emails: number; texts: number; notes: number; scheduled: number };
+  // Away-from-desk sessions (rep_desk_away): working but not at the computer.
+  // Counted only where nothing else covers the second; never idle, never KPI.
+  awayS: number;
+  away: Record<string, number>; // reason → seconds (meeting / showroom / other)
+  awaySessions: { reason: string; note: string | null; startedAt: string; endedAt: string | null; s: number }[];
   // Dialer micro-timings (dialer_cycle_stats).
   cycles: number;
   avgViewS: number | null; // lead painted → first dial press
@@ -62,7 +67,7 @@ export function laToday(): string {
 }
 
 type Seg = { s: number; e: number; prec: number; inbound?: boolean };
-const PREC = { talking: 3, dialing: 2, between: 1, other: 0 } as const;
+const PREC = { talking: 4, dialing: 3, between: 2, other: 1, away: 0 } as const;
 
 type Span = { s: number; e: number };
 /** Sort + merge overlapping spans. */
@@ -95,7 +100,7 @@ function subtractSpans(spans: Span[], cuts: Span[]): Span[] {
 function sweep(segs: Seg[], capMs: number) {
   const clean = segs.filter((x) => x.e > x.s);
   const bounds = [...new Set(clean.flatMap((x) => [x.s, x.e]))].sort((a, b) => a - b);
-  const out = { talking: 0, dialing: 0, between: 0, other: 0, inboundTalk: 0, covered: 0 };
+  const out = { talking: 0, dialing: 0, between: 0, other: 0, away: 0, inboundTalk: 0, covered: 0 };
   for (let i = 0; i < bounds.length - 1; i++) {
     const a = bounds[i], b = Math.min(bounds[i + 1], capMs);
     if (b <= a) continue;
@@ -106,10 +111,11 @@ function sweep(segs: Seg[], capMs: number) {
     if (best < 0) continue;
     const dur = (b - a) / 1000;
     out.covered += dur;
-    if (best === 3) { out.talking += dur; if (inbound) out.inboundTalk += dur; }
-    else if (best === 2) out.dialing += dur;
-    else if (best === 1) out.between += dur;
-    else out.other += dur;
+    if (best === PREC.talking) { out.talking += dur; if (inbound) out.inboundTalk += dur; }
+    else if (best === PREC.dialing) out.dialing += dur;
+    else if (best === PREC.between) out.between += dur;
+    else if (best === PREC.other) out.other += dur;
+    else out.away += dur;
   }
   return out;
 }
@@ -158,6 +164,14 @@ export async function computeEngagement(db: SupabaseClient, dateStr: string): Pr
       .lt("at", endIso)
       .limit(3000),
   ]);
+
+  // Away-from-desk sessions overlapping the day (open ones run to now, capped at 10h).
+  const { data: awayRows } = await db
+    .from("rep_desk_away")
+    .select("rep_email, reason, note, started_at, ended_at")
+    .in("rep_email", emails.length ? emails : ["-"])
+    .lte("started_at", endIso)
+    .or(`ended_at.is.null,ended_at.gte.${startIso}`);
 
   // Per-tool time from native tool windows (🧰 Tools) — keyed by rep email.
   const { data: toolRows } = await db
@@ -218,6 +232,23 @@ export async function computeEngagement(db: SupabaseClient, dateStr: string): Pr
       (bySurface.get(surf) ?? bySurface.set(surf, []).get(surf)!).push({ s: cs, e: ce });
     }
 
+    // Away sessions: lowest precedence (a call taken from the showroom is still
+    // talking), but they DO extend the active span so the time isn't idle.
+    const deskCovered = unionSpans(segs.map((x) => ({ s: x.s, e: x.e })));
+    const away: Record<string, number> = {};
+    const awaySessions: RepEngagement["awaySessions"] = [];
+    for (const a of (awayRows ?? []).filter((a) => a.rep_email === rep.email)) {
+      const s0 = Date.parse(a.started_at);
+      const e0 = a.ended_at ? Date.parse(a.ended_at) : Math.min(nowMs, s0 + 10 * 3_600_000);
+      if (!Number.isFinite(s0) || !Number.isFinite(e0)) continue;
+      const cs = Math.max(s0, startMs), ce = Math.min(e0, capMs);
+      if (ce <= cs) continue;
+      segs.push({ s: cs, e: ce, prec: PREC.away });
+      const net = subtractSpans([{ s: cs, e: ce }], deskCovered).reduce((acc, x) => acc + (x.e - x.s), 0) / 1000;
+      away[a.reason] = (away[a.reason] ?? 0) + Math.round(net);
+      awaySessions.push({ reason: a.reason, note: a.note, startedAt: new Date(cs).toISOString(), endedAt: a.ended_at ? new Date(ce).toISOString() : null, s: Math.round(net) });
+    }
+
     // Per-surface seconds: union-merge each surface's intervals, then subtract
     // call-covered spans so surface time = where NON-call active time went.
     const surfaces: Record<string, number> = {};
@@ -267,6 +298,9 @@ export async function computeEngagement(db: SupabaseClient, dateStr: string): Pr
       connects,
       surfaces,
       actions,
+      awayS: Math.round(agg.away),
+      away,
+      awaySessions,
       cycles: myCycles.length,
       avgViewS: avg(views),
       avgWrapS: avg(wraps),

@@ -35,7 +35,11 @@ function mergeDays(days: { date: string; rows: any[] }[]) {
         name: r.name, email: r.email, dialingS: 0, talkingS: 0, inboundTalkS: 0, betweenS: 0, otherS: 0, idleS: 0, engagedS: 0,
         firstAt: null, lastAt: null, dials: 0, connects: 0, surfaces: {}, tools: {},
         actions: { emails: 0, texts: 0, notes: 0, scheduled: 0 }, cycles: 0, avgViewS: null, avgWrapS: null, activeDays: 0,
+        awayS: 0, away: {}, awaySessions: [],
       };
+      cur.awayS += Number(r.awayS ?? 0);
+      for (const [k, v] of Object.entries(r.away ?? {})) cur.away[k] = (cur.away[k] ?? 0) + Number(v);
+      if (Array.isArray(r.awaySessions)) cur.awaySessions = [...cur.awaySessions, ...r.awaySessions].slice(-60);
       for (const k of ["dialingS", "talkingS", "inboundTalkS", "betweenS", "otherS", "idleS", "engagedS", "dials", "connects", "cycles"]) cur[k] += Number(r[k] ?? 0);
       if (r.firstAt && (!cur.firstAt || r.firstAt < cur.firstAt)) cur.firstAt = r.firstAt;
       if (r.lastAt && (!cur.lastAt || r.lastAt > cur.lastAt)) cur.lastAt = r.lastAt;
