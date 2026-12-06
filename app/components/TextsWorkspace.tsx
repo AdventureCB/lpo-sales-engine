@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ChatWindow } from "./ChatWindow";
 import { useRoster } from "./useRoster";
-import { setDraft } from "./chatDockStore";
+import { setDraft, pinChat } from "./chatDockStore";
+import { newOutboundCall } from "./phoneClient";
 import { NavIcon } from "./NavIcon";
 
 /**
@@ -220,7 +221,14 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
                     </select>
                   )}
                   {current && <button className={`btn ${current.done ? "ghost" : ""}`} onClick={() => setDone(current, !current.done)}>{current.done ? "Reopen" : "✓ Done"}</button>}
-                  <a className="btn ghost" href={`/texts/chat?phone=${encodeURIComponent(open)}`} target="_blank" rel="noreferrer" title="Pop out to its own window">⧉</a>
+                  <button className="btn ghost" title="Call them on the softphone" onClick={() => void newOutboundCall(open).catch(() => {})}>📞 Call</button>
+                  <button
+                    className="btn ghost"
+                    title="Keep this thread open as a tab at the bottom of every page while you work elsewhere"
+                    onClick={() => pinChat({ phone: open, name: current?.contactName ?? ctx?.contact?.name ?? null, dealId: current?.crmDealId ?? ctx?.deal?.id ?? null })}
+                  >
+                    + Tab
+                  </button>
                 </div>
               </div>
             }

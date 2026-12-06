@@ -91,6 +91,20 @@ export function consumeDraft(phone: string): string | null {
   return d;
 }
 
+/** Add a conversation to the dock as a collapsed tab (so it follows the rep
+ *  across pages) without popping the window open — "+ Tab" in the Texts workspace. */
+export function pinChat(opts: { phone: string; name?: string | null; dealId?: string | null }): void {
+  hydrate();
+  const existing = chats.find((c) => c.phone === opts.phone);
+  if (existing) {
+    if (opts.name) existing.name = opts.name;
+    if (opts.dealId) existing.dealId = opts.dealId;
+  } else {
+    chats = [...chats, { phone: opts.phone, name: opts.name ?? null, dealId: opts.dealId ?? null, minimized: true, unread: 0, draft: null }];
+  }
+  persist();
+}
+
 export function closeChat(phone: string): void {
   hydrate();
   chats = chats.filter((c) => c.phone !== phone);
