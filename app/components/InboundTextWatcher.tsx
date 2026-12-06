@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { openChat } from "./chatDockStore";
 import { subscribeTextsLive, subscribeTextsLiveStatus } from "./textsLive";
 
@@ -20,6 +21,11 @@ interface Banner {
  */
 export function InboundTextWatcher() {
   const [banners, setBanners] = useState<Banner[]>([]);
+  // On the Texts page the workspace itself surfaces the new message (list
+  // jumps, unread dot, live thread) — no dock tab, no banner there (Kyle 12/5).
+  const pathname = usePathname();
+  const onTextsPage = useRef(false);
+  onTextsPage.current = pathname === "/texts" || pathname?.startsWith("/texts/") === true;
 
   useEffect(() => {
     let stop = false;
@@ -52,6 +58,7 @@ export function InboundTextWatcher() {
         const msgs: { id: string; phone: string; body: string | null; hasMedia: boolean; at: string }[] = d.messages ?? [];
         if (msgs.length === 0) return;
         setSeen(msgs[msgs.length - 1].at);
+        if (onTextsPage.current) return; // watermark advanced; the workspace shows it
 
         // One banner + one dock-open per conversation (latest message wins).
         const byPhone = new Map<string, (typeof msgs)[number]>();
