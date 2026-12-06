@@ -69,6 +69,10 @@ export async function POST(req: NextRequest) {
     });
     await logAiUsage(db, { dealId: body.dealId ?? null, task: "text_assist", tier: "haiku", call }).catch(() => {});
     const out = call.input ?? {};
+    // Cache the read keyed to the latest message so the thread list can show
+    // 🔥/🧊 and admins can filter by temperature without re-running the model.
+    const lastAt = (msgs ?? [])[0]?.sent_at ?? null;
+    await db.from("sms_thread_ai").upsert({ peer_phone: body.phone, last_message_at: lastAt, summary: out.summary ?? null, intent: out.intent || null, temperature: out.temperature ?? "unknown", updated_at: new Date().toISOString() }, { onConflict: "peer_phone" }).then(() => {}, () => {});
     return NextResponse.json({ summary: out.summary ?? null, intent: out.intent || null, temperature: out.temperature ?? "unknown", replies: (out.replies ?? []).slice(0, 3).map((r: string) => String(r).trim()) });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "assist failed" }, { status: 500 });

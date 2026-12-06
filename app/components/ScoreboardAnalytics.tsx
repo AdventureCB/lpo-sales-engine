@@ -11,6 +11,7 @@ import { buildSlices, type EngSliceSource } from "./engagementMeta";
 
 interface DialsTalkRow { day: string; rep: string; dials: number; talk_s: number }
 interface SmsRateRow { week: string; rep: string; outbound: number; replied: number }
+interface SmsReplyRow { week: string; rep: string; replies: number; median_min: number | null; p75_min: number | null; within_15m: number }
 interface LeaderRow { rep: string; peer_phone: string; contact_name: string | null; calls: number; talk_s: number; last_call: string }
 interface JourneyTalkRow { rep: string; state: string; depositAt: string | null; confirmedAt: string | null; toDepositS: number; toConfirmS: number }
 
@@ -159,7 +160,7 @@ function weeklyAverages(
 }
 
 export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }) {
-  const [data, setData] = useState<{ reps?: string[]; dialsTalk: DialsTalkRow[]; smsRate: SmsRateRow[]; leaders: LeaderRow[]; journeyTalk: JourneyTalkRow[] } | null>(null);
+  const [data, setData] = useState<{ reps?: string[]; dialsTalk: DialsTalkRow[]; smsRate: SmsRateRow[]; smsReply?: SmsReplyRow[]; leaders: LeaderRow[]; journeyTalk: JourneyTalkRow[] } | null>(null);
   const [eng, setEng] = useState<{
     dates: string[];
     toolLabels: Record<string, { label: string; emoji: string }>;
@@ -234,6 +235,17 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
     const out = rows.reduce((a, r) => a + r.outbound, 0), rp = rows.reduce((a, r) => a + r.replied, 0);
     return { out, replied: rp, pct: out ? Math.round((100 * rp) / out) : null };
   };
+  // Reply speed (Phase 2, 12/5): minutes from a customer's text to our first
+  // reply, last 30 days. Weekly medians are pooled by weighting on reply count.
+  const replyStats = (rep: string | null) => {
+    const rows = (data.smsReply ?? []).filter((r) => (rep ? r.rep === rep : true) && r.week >= cutoff30 && r.median_min != null);
+    const n = rows.reduce((a, r) => a + r.replies, 0);
+    if (!n) return null;
+    const median = rows.reduce((a, r) => a + (r.median_min ?? 0) * r.replies, 0) / n;
+    const fast = rows.reduce((a, r) => a + r.within_15m, 0);
+    return { n, median, fastPct: Math.round((100 * fast) / n) };
+  };
+  const fmtMin = (m: number) => (m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${(m / 60).toFixed(1)}h` : `${(m / 1440).toFixed(1)}d`);
   const smsWeekly = (rep: string | null) => weeks.map((w) => {
     const rows = data.smsRate.filter((r) => r.week === w && (rep ? r.rep === rep : true));
     const out = rows.reduce((a, r) => a + r.outbound, 0), rp = rows.reduce((a, r) => a + r.replied, 0);
@@ -316,15 +328,15 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
 
         <div className="card chart-card">
           <h3>Text response rate</h3>
-          <div className="sub">Share of outbound texts that got a reply within 48 hours · last 30 days, with the last {weeks.length} weeks as bars</div>
+          <div className="sub">Share of outbound texts that got a reply within 48 hours · last 30 days, with the last {weeks.length} weeks as bars. <b>Reply</b> = median time from a customer's text (8am–8pm MT) to our first reply; <b>≤15m</b> = share answered within 15 minutes.</div>
           {data.smsRate.length === 0 ? (
             <div style={{ fontSize: 14, color: "var(--text-3)", padding: "24px 0" }}>No texts in the window yet.</div>
           ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
               <thead>
                 <tr>
-                  {["Rep", "Sent", "Replied", "Rate", `Weekly (${weeks.length} wks)`].map((h, i) => (
-                    <th key={h} style={{ textAlign: i === 0 || i === 4 ? "left" : "right", fontSize: 11.5, color: "var(--text-3)", fontWeight: 600, padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{h}</th>
+                  {["Rep", "Sent", "Replied", "Rate", "Reply", "≤15m", `Weekly (${weeks.length} wks)`].map((h, i) => (
+                    <th key={h} style={{ textAlign: i === 0 || i === 6 ? "left" : "right", fontSize: 11.5, color: "var(--text-3)", fontWeight: 600, padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -332,6 +344,7 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
                 {[...smsReps.map((r) => ({ rep: r as string | null, label: r.split(" ")[0], color: colorFor(r, reps.indexOf(r)) })), { rep: null as string | null, label: "Team", color: "var(--text-3)" }].map(({ rep, label, color }) => {
                   const t = smsTotals(rep);
                   const wk = smsWeekly(rep);
+                  const rs = replyStats(rep);
                   const td: React.CSSProperties = { padding: "6px 6px", borderBottom: "1px solid var(--border-soft)", fontSize: 13.5, fontVariantNumeric: "tabular-nums", textAlign: "right", whiteSpace: "nowrap" };
                   return (
                     <tr key={label} style={rep ? undefined : { color: "var(--text-2)" }}>
@@ -339,6 +352,8 @@ export function ScoreboardAnalytics({ onHover }: { onHover: (tip: Tip) => void }
                       <td style={td}>{t.out}</td>
                       <td style={td}>{t.replied}</td>
                       <td style={{ ...td, fontWeight: 800, fontSize: 16, color: t.pct == null ? "var(--text-3)" : t.pct >= 50 ? "var(--good)" : t.pct < 30 ? "var(--crit)" : undefined }}>{t.pct == null ? "—" : `${t.pct}%`}</td>
+                      <td style={{ ...td, fontWeight: 700, color: !rs ? "var(--text-3)" : rs.median <= 15 ? "var(--good)" : rs.median > 120 ? "var(--crit)" : undefined }} title={rs ? `${rs.n} replies in 30 days` : "No customer texts answered in the window"}>{rs ? fmtMin(rs.median) : "—"}</td>
+                      <td style={td}>{rs ? `${rs.fastPct}%` : "—"}</td>
                       <td style={{ ...td, textAlign: "left" }}>
                         <div style={{ display: "flex", gap: 3, alignItems: "flex-end", height: 28 }}>
                           {wk.map((w) => (

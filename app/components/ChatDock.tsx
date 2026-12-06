@@ -122,7 +122,8 @@ function ChatDockWindow({
   const btn: React.CSSProperties = { border: "none", background: "none", cursor: "pointer", color: "var(--text-3)", fontSize: 13, padding: "2px 4px", lineHeight: 1 };
   return (
     <div
-      className="card"
+      // tx-chat = the same glass + bubble skin as the Texts workspace pane (ui-v2.css).
+      className="card tx-chat tx-dock"
       style={{
         pointerEvents: "auto",
         width: 320,
@@ -132,7 +133,6 @@ function ChatDockWindow({
         flexDirection: "column",
         overflow: "hidden",
         borderRadius: "12px 12px 0 0",
-        boxShadow: "0 -4px 24px rgba(0,0,0,0.35)",
       }}
     >
       <ChatWindow
@@ -141,7 +141,7 @@ function ChatDockWindow({
         dealId={chat.dealId}
         onNewIncoming={setIncoming}
         header={
-          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--border-soft)", background: "var(--surface-2)" }}>
+          <div className="tx-chat-head tx-dock-head" style={{ gap: 6, padding: "8px 10px" }}>
             <b style={{ fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }} title={chat.phone}>
               {chat.name ?? chat.phone}
             </b>

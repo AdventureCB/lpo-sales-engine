@@ -5,6 +5,9 @@ import { getSessionUser } from "@/lib/auth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** Does an outbound text read like a commitment we still owe? ("I'll send that over", "let me check and get back to you", "will do") */
+const PROMISE_RE = /\b(?:i'?ll|i will|i can|i'?m going to|i'?m gonna|we'?ll|we will|let me|lemme|will do|on it|gimme|give me)\b[^.!?\n]{0,50}?\b(?:send|shoot|get back|check|look into|find out|call|ring|follow up|reach out|circle back|put together|work up|pull|email|text|confirm|update|let you know|get you|have .{0,20}(?:over|ready|to you))\b|\b(?:will do|on it|sending (?:that|it|those) (?:now|over|shortly|soon)|coming your way)\b/i;
+
 /** Thread list: one row per counterparty, newest first, contact-resolved.
  *  Admins see everything, or one rep's lines with ?rep=<email> (Kyle 9/29). */
 export async function GET(req: Request) {
@@ -52,7 +55,14 @@ export async function GET(req: Request) {
       const c = contactByPhone.get(t.peer_phone);
       const readAt = readByPhone.get(t.peer_phone);
       const dn = doneByPhone.get(t.peer_phone);
+      // "You promised": our last text reads like a commitment, they haven't
+      // replied, and 24h have passed with nothing further from us.
+      const promised = t.last_direction === "outgoing" && !!t.last_out_body && PROMISE_RE.test(t.last_out_body) && Date.now() - Date.parse(t.last_at) > 24 * 3_600_000;
       return {
+        promised,
+        campaignReply: !!t.campaign_reply,
+        // Cached AI temperature only counts while it describes the current last message.
+        aiTemperature: t.ai_temperature && t.ai_at && Math.abs(Date.parse(t.ai_at) - Date.parse(t.last_at)) < 2000 ? t.ai_temperature : null,
         // Done sticks until a NEWER message lands — then it's back in "to do".
         done: !!dn && Date.parse(t.last_at) <= Date.parse(dn.through) + 1000,
         doneAt: dn && Date.parse(t.last_at) <= Date.parse(dn.through) + 1000 ? dn.at : null,

@@ -473,6 +473,17 @@ html[data-ui="v2"] .tx-chat .composer .btn.primary {
   filter: saturate(1.1);
 }
 html[data-ui="v2"] .tx-chat .composer .btn.primary:hover { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 12px 26px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(255, 106, 61, 0.3); }
+html[data-ui="v2"] .tx-chat .msg.out.sched { background: rgba(255, 122, 78, 0.1) !important; border: 1px dashed rgba(255, 150, 110, 0.5) !important; box-shadow: none; color: var(--text-2); }
+html[data-ui="v2"] .tx-chat .cw-pop { background: linear-gradient(180deg, rgba(30, 40, 54, 0.98), rgba(18, 25, 34, 0.98)) !important; border-color: rgba(255, 255, 255, 0.14) !important; backdrop-filter: blur(16px); }
+/* Docked chat windows (bottom-right tabs) wear the same skin; shadow goes up, not down. */
+html[data-ui="v2"] .tx-dock {
+  transform: none;
+  border-bottom: 0;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 0 0 1px rgba(255, 255, 255, 0.03), 0 -10px 40px rgba(0, 0, 0, 0.55);
+}
+html[data-ui="v2"] .tx-dock .tx-dock-head b { color: var(--text-1); }
+html[data-ui="v2"] .tx-dock .tx-dock-head button { color: var(--text-2); }
+html[data-ui="v2"][data-theme="light"] .tx-dock { box-shadow: 0 1px 0 #fff inset, 0 -10px 36px rgba(20, 30, 45, 0.18); }
 /* Side panes step back a touch so the conversation is the brightest thing on screen. */
 html[data-ui="v2"] .tx-list, html[data-ui="v2"] .tx-rail { background: linear-gradient(180deg, rgba(18, 24, 32, 0.9), rgba(12, 16, 22, 0.92)); }
 html[data-ui="v2"][data-theme="light"] .tx-chat {

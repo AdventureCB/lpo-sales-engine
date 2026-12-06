@@ -15,7 +15,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
   const db = supabaseAdmin();
-  const [dialsTalk, smsRate, leaders, journeyTalk, journeys, reps] = await Promise.all([
+  const [dialsTalk, smsRate, leaders, journeyTalk, journeys, reps, smsReply] = await Promise.all([
     db.rpc("scoreboard_dials_talk", { p_days: 60 }),
     db.rpc("sms_response_rate", { p_days: 120 }),
     db.rpc("talk_time_leaders", { p_min_s: 900 }),
@@ -25,6 +25,7 @@ export async function GET() {
       .select("id, rep_id, state, deposit_started_at, confirmed_at")
       .limit(2000),
     db.from("reps").select("id, name"),
+    db.rpc("sms_response_times", { p_days: 120 }),
   ]);
   const firstError =
     dialsTalk.error ?? smsRate.error ?? leaders.error ?? journeyTalk.error ?? journeys.error ?? reps.error;
@@ -60,6 +61,7 @@ export async function GET() {
     reps: shownReps.map((r) => r.name),
     dialsTalk: onlyShown(dialsTalk.data as any[]),
     smsRate: onlyShown(smsRate.data as any[]),
+    smsReply: onlyShown((smsReply.data ?? []) as any[]),
     leaders: onlyShown(leaders.data as any[]),
     journeyTalk: journeyTalkRows,
   });

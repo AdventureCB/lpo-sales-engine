@@ -22,7 +22,9 @@ interface Thread {
   phone: string; lastAt: string; lastBody: string | null; lastDirection: string | null; awaitingReply: boolean; unread: boolean;
   done: boolean; doneAt: string | null; favorite: boolean; lastInboundAt: string | null; snoozedUntil?: string | null;
   count: number; contactName: string | null; crmDealId: string | null; dealTitle: string | null;
+  promised?: boolean; campaignReply?: boolean; aiTemperature?: string | null;
 }
+type Filt = "" | "unanswered1h" | "campaign" | "hot";
 interface Ctx {
   contact: { id: string; name: string | null; first?: string | null; dnc: boolean; smsConsent: string | null; tzOffset?: number | null; email?: string | null } | null;
   deal: { id: string; title: string; status: string; value: number | null; truck: string | null; stage: string | null; source: string | null; owner: string | null; createdAt: string } | null;
@@ -57,6 +59,7 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const [showNew, setShowNew] = useState(false);
   const roster = useRoster();
   const [repSel, setRepSel] = useState<string>(() => { try { return sessionStorage.getItem("textsRep") ?? ""; } catch { return ""; } });
+  const [filt, setFilt] = useState<Filt>("");
   const listRef = useRef<HTMLDivElement>(null);
 
   const loadThreads = useCallback(() =>
@@ -100,12 +103,20 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
     .filter((t) => !q || t.phone.includes(q) || (t.contactName ?? "").toLowerCase().includes(q) || (t.lastBody ?? "").toLowerCase().includes(q) || (t.dealTitle ?? "").toLowerCase().includes(q));
   const now = Date.now();
   const isSnoozed = (t: Thread) => !!t.snoozedUntil && Date.parse(t.snoozedUntil) > now;
-  const needs = visible.filter((t) => t.awaitingReply && !isSnoozed(t)).sort((a, b) => a.lastAt.localeCompare(b.lastAt)); // oldest wait first
-  const waiting = visible.filter((t) => !t.awaitingReply && !isSnoozed(t)).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
-  const snoozed = visible.filter(isSnoozed).sort((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? ""));
+  const isHot = (t: Thread) => t.aiTemperature === "hot" || t.aiTemperature === "warm";
+  // Admin lenses (12/5): unanswered over an hour, replies to campaign texts, AI-read hot/warm.
+  const lensed = visible.filter((t) =>
+    filt === "unanswered1h" ? t.awaitingReply && now - Date.parse(t.lastAt) > 3_600_000
+    : filt === "campaign" ? !!t.campaignReply
+    : filt === "hot" ? isHot(t)
+    : true);
+  const needs = lensed.filter((t) => t.awaitingReply && !isSnoozed(t)).sort((a, b) => a.lastAt.localeCompare(b.lastAt)); // oldest wait first
+  const promised = lensed.filter((t) => !t.awaitingReply && !!t.promised && !isSnoozed(t)).sort((a, b) => a.lastAt.localeCompare(b.lastAt));
+  const waiting = lensed.filter((t) => !t.awaitingReply && !t.promised && !isSnoozed(t)).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  const snoozed = lensed.filter(isSnoozed).sort((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? ""));
   const sections: { key: string; title: string; items: Thread[]; hint?: string }[] = tab === "inbox"
-    ? [{ key: "needs", title: "Needs reply", items: needs, hint: "they wrote last" }, { key: "waiting", title: "Waiting on them", items: waiting }, { key: "snoozed", title: "Snoozed", items: snoozed }]
-    : [{ key: tab, title: tab === "fav" ? "Favorites" : tab === "done" ? "Done" : "All", items: visible.sort((a, b) => b.lastAt.localeCompare(a.lastAt)) }];
+    ? [{ key: "needs", title: "Needs reply", items: needs, hint: "they wrote last" }, { key: "promised", title: "You promised", items: promised, hint: "your last text was a commitment, 24h+ ago" }, { key: "waiting", title: "Waiting on them", items: waiting }, { key: "snoozed", title: "Snoozed", items: snoozed }]
+    : [{ key: tab, title: tab === "fav" ? "Favorites" : tab === "done" ? "Done" : "All", items: lensed.sort((a, b) => b.lastAt.localeCompare(a.lastAt)) }];
   const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const current = all.find((t) => t.phone === open) ?? null;
 
@@ -158,6 +169,13 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
             </select>
           )}
         </div>
+        {isAdmin && (
+          <div className="tx-filters">
+            {([["", "All"], ["unanswered1h", "⏳ Unanswered >1h"], ["campaign", "📣 Campaign replies"], ["hot", "🔥 Hot"]] as const).map(([k, l]) => (
+              <button key={k} className={filt === k ? "active" : ""} onClick={() => setFilt(k)}>{l}</button>
+            ))}
+          </div>
+        )}
         <div className="tx-threads" ref={listRef}>
           {threads === null && <div className="viewsub" style={{ padding: 12 }}>Loading…</div>}
           {threads !== null && flat.length === 0 && <div className="viewsub" style={{ padding: 12 }}>{tab === "inbox" ? "Inbox zero. Nice." : "Nothing here."}</div>}
@@ -178,6 +196,12 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
                     <div className="tx-row3">
                       {t.dealTitle && <span className="tx-chip">{t.dealTitle.slice(0, 28)}</span>}
                       {t.favorite && <span className="tx-chip gold">★</span>}
+                      {t.promised && s.key !== "promised" && <span className="tx-chip warn" title="Your last text sounds like a promise and nothing has gone out since">📌 promised</span>}
+                      {s.key === "promised" && <span className="tx-chip warn">📌 {ago(t.lastAt)} ago</span>}
+                      {t.campaignReply && <span className="tx-chip" title="Replied to a campaign text">📣</span>}
+                      {t.aiTemperature === "hot" && <span className="tx-chip hot" title="AI read: hot">🔥</span>}
+                      {t.aiTemperature === "warm" && <span className="tx-chip hot" title="AI read: warm">♨</span>}
+                      {t.aiTemperature === "cold" && <span className="tx-chip" title="AI read: cold">🧊</span>}
                       {isSnoozed(t) && <span className="tx-chip">zz until {when(t.snoozedUntil)}</span>}
                       {t.done && <span className="tx-chip">done</span>}
                     </div>
@@ -205,6 +229,7 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
             name={current?.contactName ?? ctx?.contact?.name ?? null}
             dealId={current?.crmDealId ?? ctx?.deal?.id ?? null}
             embedded
+            tzOffset={ctx?.contact?.tzOffset ?? null}
             quickLinks={{ booking: ctx?.links?.booking ?? null, savedBuilds: ctx?.links?.savedBuilds ?? [], quote: ctx?.quote?.link ?? null }}
             header={
               <div className="tx-chat-head">

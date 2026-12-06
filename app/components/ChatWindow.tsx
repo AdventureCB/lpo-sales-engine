@@ -26,6 +26,37 @@ interface Macro {
   channel: string;
   body: string;
 }
+interface Asset { id: string; kind: "url" | "media"; name: string; url: string; mime_type?: string | null }
+interface Scheduled { id: string; body: string | null; media: string[] | null; sendAt: string; status?: string; error?: string | null; mine: boolean }
+
+// ── "Their time" helpers (tz_offset = hours from UTC; Mountain when unknown).
+const hoursMs = (h: number) => h * 3_600_000;
+function theirClock(tzOffset: number | null | undefined, atMs = Date.now()) {
+  const d = new Date(atMs + hoursMs(tzOffset ?? -7));
+  return { h: d.getUTCHours(), m: d.getUTCMinutes(), dow: d.getUTCDay(), y: d.getUTCFullYear(), mo: d.getUTCMonth(), day: d.getUTCDate() };
+}
+/** Epoch ms for `hour`:00 in the customer's local time, `dayShift` days from their today. */
+function atTheirHour(tzOffset: number | null | undefined, hour: number, dayShift: number) {
+  const c = theirClock(tzOffset);
+  return Date.UTC(c.y, c.mo, c.day + dayShift) + hoursMs(hour) - hoursMs(tzOffset ?? -7);
+}
+const clock12 = (h: number, m: number) => `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${h < 12 ? "am" : "pm"}`;
+function fmtSched(iso: string) {
+  const d = new Date(iso), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const tomorrow = new Date(now.getTime() + 86_400_000).toDateString() === d.toDateString();
+  const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return sameDay ? `today ${t}` : tomorrow ? `tomorrow ${t}` : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${t}`;
+}
+/** Minutes from the start of the customer's unanswered run to this reply (null when the previous message was ours). */
+function replyMinutes(msgs: Msg[], k: number): number | null {
+  if (msgs[k].direction !== "outgoing" || k === 0 || msgs[k - 1].direction !== "incoming") return null;
+  let j = k - 1;
+  while (j > 0 && msgs[j - 1].direction === "incoming") j--;
+  const mins = (Date.parse(msgs[k].at) - Date.parse(msgs[j].at)) / 60_000;
+  return mins >= 0 && mins < 7 * 1440 ? mins : null;
+}
+const fmtMins = (m: number) => (m < 1 ? "<1m" : m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`);
 
 function fmtWhen(iso: string) {
   const d = new Date(iso);
@@ -50,6 +81,7 @@ export function ChatWindow({
   header,
   quickLinks,
   embedded,
+  tzOffset,
 }: {
   phone: string;
   name?: string | null;
@@ -60,6 +92,7 @@ export function ChatWindow({
   header?: React.ReactNode; // dock injects its minimize/popout/close buttons
   quickLinks?: { booking?: string | null; savedBuilds?: string[]; quote?: string | null } | null; // for /book /build /quote
   embedded?: boolean; // Texts workspace centre pane (not the dock): polls faster, listens for pushed drafts
+  tzOffset?: number | null; // customer's UTC offset (hours) for "their time" scheduling + the late-night nudge
 }) {
   const [messages, setMessages] = useState<Msg[] | null>(null);
   const [compose, setCompose] = useState("");
@@ -107,6 +140,11 @@ export function ChatWindow({
   const [attached, setAttached] = useState<{ url: string; preview: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [optedOutPrompt, setOptedOutPrompt] = useState(false);
+  const [scheduled, setScheduled] = useState<Scheduled[]>([]);
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [customAt, setCustomAt] = useState("");
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [libOpen, setLibOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const composeRef = useRef<HTMLTextAreaElement | null>(null);
@@ -124,7 +162,7 @@ export function ChatWindow({
     () =>
       fetch(`/api/texts/thread?phone=${encodeURIComponent(phone)}`)
         .then((r) => (r.ok ? r.json() : null))
-        .then((d) => d && setMessages(d.messages))
+        .then((d) => { if (d) { setMessages(d.messages); setScheduled(d.scheduled ?? []); } })
         .catch(() => {}),
     [phone]
   );
@@ -161,7 +199,7 @@ export function ChatWindow({
   useEffect(() => {
     fetch("/api/crm/comm-library")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setMacros(((d.myMacros ?? []) as Macro[]).filter((m) => m.channel === "sms" || m.channel === "any")))
+      .then((d) => { if (d) { setMacros(((d.myMacros ?? []) as Macro[]).filter((m) => m.channel === "sms" || m.channel === "any")); setAssets((d.assets ?? []) as Asset[]); } })
       .catch(() => {});
   }, []);
 
@@ -207,6 +245,35 @@ export function ChatWindow({
       setSending(false);
     }
   };
+
+  // Send later: the row waits in sms_scheduled; the 5-minute cron delivers it from the rep's line.
+  const scheduleSend = async (atMs: number) => {
+    const body = compose.trim();
+    if ((!body && attached.length === 0) || sending) return;
+    setSending(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/texts/schedule", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: phone, body, crmDealId: dealId ?? undefined, mediaUrls: attached.map((a) => a.url), sendAt: new Date(atMs).toISOString() }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.error) throw new Error(d.error ?? `HTTP ${r.status}`);
+      setScheduled((prev) => [...prev, d.scheduled].sort((a, b) => a.sendAt.localeCompare(b.sendAt)));
+      setCompose(""); setAttached([]); setSchedOpen(false); setCustomAt("");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSending(false);
+    }
+  };
+  const cancelScheduled = async (id: string) => {
+    setScheduled((prev) => prev.filter((x) => x.id !== id));
+    await fetch("/api/texts/schedule", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => {});
+  };
+  const their = theirClock(tzOffset);
+  const lateForThem = tzOffset != null && (their.h >= 20 || their.h < 8);
+  const nextMondayShift = ((8 - their.dow) % 7) || 7;
 
   const attachImage = async (file: File) => {
     if (!file.type.startsWith("image/")) return;
@@ -254,12 +321,17 @@ export function ChatWindow({
       }}
     >
       {header}
-      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 7 }}>
+      <div
+        ref={scrollRef}
+        style={{ flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 7 }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+        onDrop={(e) => { const f = e.dataTransfer.files?.[0]; if (f) { e.preventDefault(); void attachImage(f); } }}
+      >
         {messages === null && <div style={{ fontSize: 13, color: "var(--text-3)" }}>Loading…</div>}
         {messages !== null && messages.length === 0 && (
           <div style={{ fontSize: 13, color: "var(--text-3)" }}>No messages yet — say hello 👋</div>
         )}
-        {(messages ?? []).map((m) => (
+        {(messages ?? []).map((m, k) => (
           <div
             key={m.id}
             className={`msg ${m.direction === "outgoing" ? "out" : "in"}`}
@@ -284,7 +356,23 @@ export function ChatWindow({
             <div style={{ fontSize: 10.5, color: "var(--text-3)", marginTop: 2, textAlign: m.direction === "outgoing" ? "right" : "left" }}>
               {m.direction === "outgoing" && m.rep ? `${m.rep} · ` : ""}
               {fmtWhen(m.at)}
+              {(() => { const rm = replyMinutes(messages ?? [], k); return rm == null ? null : <span title="Time from their text to this reply" style={{ opacity: 0.85 }}> · replied in {fmtMins(rm)}</span>; })()}
               {m.direction === "outgoing" && m.status === "failed" && <span style={{ color: "var(--crit)" }}> · failed</span>}
+            </div>
+          </div>
+        ))}
+        {scheduled.map((s) => (
+          <div key={s.id} className={`msg out sched${s.status === "failed" ? " failed" : ""}`} style={{ alignSelf: "flex-end", maxWidth: "80%", borderRadius: 11, padding: "6px 10px", border: "1px dashed var(--border-soft)", opacity: 0.85 }}>
+            {(s.media ?? []).map((u, i) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={i} src={u} alt="" style={{ maxWidth: "100%", borderRadius: 8, marginBottom: s.body ? 4 : 0, display: "block" }} />
+            ))}
+            {s.body && <div style={{ fontSize: 13.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{s.body}</div>}
+            <div style={{ fontSize: 10.5, marginTop: 3, textAlign: "right", display: "flex", gap: 8, justifyContent: "flex-end", alignItems: "center" }}>
+              {s.status === "failed"
+                ? <span style={{ color: "var(--crit)" }}>⚠ didn't send{s.error ? ` — ${s.error.slice(0, 80)}` : ""}</span>
+                : <span>⏰ sending {fmtSched(s.sendAt)}</span>}
+              {s.mine && s.status !== "failed" && <button onClick={() => void cancelScheduled(s.id)} style={{ border: 0, background: "none", color: "inherit", textDecoration: "underline", cursor: "pointer", fontSize: 10.5, padding: 0 }}>cancel</button>}
             </div>
           </div>
         ))}
@@ -338,6 +426,43 @@ export function ChatWindow({
             ))}
           </div>
         )}
+        {libOpen && (
+          <div className="cw-pop" style={{ position: "absolute", bottom: "100%", left: 8, right: 8, background: "var(--surface-1)", border: "1px solid var(--border-soft)", borderRadius: 10, padding: 8, boxShadow: "0 -4px 18px rgba(0,0,0,0.3)", zIndex: 5, maxHeight: 260, overflowY: "auto" }}>
+            <div style={{ fontSize: 11.5, color: "var(--text-3)", fontWeight: 650, marginBottom: 6 }}>Asset library</div>
+            {assets.length === 0 && <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>Nothing in the library yet — add photos and links under Macros &amp; assets.</div>}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(64px, 1fr))", gap: 6 }}>
+              {assets.filter((a) => a.kind === "media" && (a.mime_type ?? "image/").startsWith("image/")).map((a) => (
+                <button key={a.id} title={`Attach ${a.name}`} onClick={() => { setAttached((prev) => [...prev, { url: a.url, preview: a.url }]); setLibOpen(false); }} style={{ border: "1px solid var(--border-soft)", borderRadius: 8, padding: 0, background: "none", cursor: "pointer", overflow: "hidden", aspectRatio: "1 / 1" }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={a.url} alt={a.name} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                </button>
+              ))}
+            </div>
+            {assets.some((a) => a.kind === "url") && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 8 }}>
+                {assets.filter((a) => a.kind === "url").map((a) => (
+                  <button key={a.id} className="btn ghost" style={{ padding: "3px 8px", fontSize: 12 }} title={a.url} onClick={() => { setCompose((c) => (c ? `${c.trimEnd()} ${a.url}` : a.url)); setLibOpen(false); }}>🔗 {a.name}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {schedOpen && (
+          <div className="cw-pop" style={{ position: "absolute", bottom: "100%", right: 8, width: 250, background: "var(--surface-1)", border: "1px solid var(--border-soft)", borderRadius: 10, padding: 8, boxShadow: "0 -4px 18px rgba(0,0,0,0.3)", zIndex: 5, display: "grid", gap: 4 }}>
+            <div style={{ fontSize: 11.5, color: "var(--text-3)", fontWeight: 650, marginBottom: 2 }}>Send later {tzOffset != null ? `· it's ${clock12(their.h, their.m)} for them` : "· times in Mountain"}</div>
+            <button className="btn ghost" style={{ justifyContent: "flex-start", fontSize: 12.5 }} disabled={sending} onClick={() => void scheduleSend(Date.now() + hoursMs(1))}>In 1 hour</button>
+            <button className="btn ghost" style={{ justifyContent: "flex-start", fontSize: 12.5 }} disabled={sending} onClick={() => void scheduleSend(atTheirHour(tzOffset, 9, 1))}>Tomorrow 9:00am their time</button>
+            <button className="btn ghost" style={{ justifyContent: "flex-start", fontSize: 12.5 }} disabled={sending} onClick={() => void scheduleSend(atTheirHour(tzOffset, 9, nextMondayShift))}>Monday 9:00am their time</button>
+            <div style={{ display: "flex", gap: 4, marginTop: 2 }}>
+              <input className="vmsel" type="datetime-local" value={customAt} onChange={(e) => setCustomAt(e.target.value)} style={{ flex: 1, fontSize: 12 }} />
+              <button className="btn" style={{ padding: "4px 10px", fontSize: 12.5 }} disabled={sending || !customAt || Date.parse(customAt) <= Date.now()} onClick={() => void scheduleSend(Date.parse(customAt))}>Set</button>
+            </div>
+            <div style={{ fontSize: 11, color: "var(--text-3)" }}>Custom times are in your clock. Delivered within 5 minutes of the time.</div>
+          </div>
+        )}
+        {lateForThem && compose.trim() && !schedOpen && (
+          <div style={{ fontSize: 11.5, color: "var(--text-3)", marginBottom: 4 }}>🌙 It's {clock12(their.h, their.m)} where they are — <button onClick={() => setSchedOpen(true)} style={{ border: 0, background: "none", color: "var(--accent)", cursor: "pointer", padding: 0, font: "inherit" }}>send tomorrow morning?</button></div>
+        )}
         {slashHint && <div style={{ fontSize: 12, color: "var(--warn)", marginBottom: 4 }}>{slashHint}</div>}
         <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
           {macros.length > 0 && (
@@ -382,6 +507,9 @@ export function ChatWindow({
               e.target.value = "";
             }}
           />
+          {assets.length > 0 && (
+            <button className="btn ghost" style={{ padding: "7px 7px", fontSize: 14, flexShrink: 0 }} title="Pick from the asset library (photos, spec sheets, links)" onClick={() => { setLibOpen((v) => !v); setSchedOpen(false); setEmojiOpen(false); }}>🗂</button>
+          )}
           <textarea
             ref={composeRef}
             className="vmsel"
@@ -394,6 +522,10 @@ export function ChatWindow({
               if (v.endsWith(" ")) { const x = expandSlash(v.trimEnd()); if (x !== null) { setCompose(x + " "); return; } }
               setCompose(v);
             }}
+            onPaste={(e) => {
+              const f = Array.from(e.clipboardData?.files ?? []).find((x) => x.type.startsWith("image/"));
+              if (f) { e.preventDefault(); void attachImage(f); }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -403,6 +535,15 @@ export function ChatWindow({
               }
             }}
           />
+          <button
+            className={`btn ghost${schedOpen ? " active" : ""}`}
+            style={{ padding: "7px 7px", fontSize: 14, flexShrink: 0 }}
+            title="Send later"
+            disabled={(!compose.trim() && attached.length === 0) || sending || uploading}
+            onClick={() => { setSchedOpen((v) => !v); setLibOpen(false); setEmojiOpen(false); }}
+          >
+            ⏰
+          </button>
           <button
             className="btn primary"
             style={{ padding: "8px 13px", fontSize: 13.5 }}
