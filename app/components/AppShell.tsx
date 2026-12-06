@@ -103,7 +103,7 @@ export function AppShell({
     <div className="shell">
       <aside className="sidenav">
         <div className="logo">
-          <div className="mark">▲</div>
+          <div className="mark"><img src="/lp-mark.png" alt="" width={30} height={30} /></div>
           <div>
             LPO SALES ENGINE<small>Lone Peak Overland</small>
           </div>

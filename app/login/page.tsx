@@ -58,7 +58,7 @@ export default function LoginPage() {
             color: "#fff",
           }}
         >
-          ▲
+          <img src="/lp-mark.png" alt="" width={32} height={32} style={{ display: "block" }} />
         </div>
         <div>
           <h1 style={{ fontSize: 17, letterSpacing: "0.06em" }}>LPO SALES ENGINE</h1>

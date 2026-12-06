@@ -78,10 +78,11 @@ aside.sidenav {
 .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: 0.06em; font-size: 14px; padding: 0 8px 8px; }
 .logo .mark {
   width: 30px; height: 30px; border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent-hover), #b04425);
-  display: grid; place-items: center; font-size: 15px; color: #fff; flex-shrink: 0;
-  box-shadow: 0 2px 10px rgba(217, 91, 49, 0.35);
+  background: #fff;
+  display: grid; place-items: center; font-size: 15px; color: #fff; flex-shrink: 0; overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
+.logo .mark img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .logo small { display: block; font-weight: 500; color: var(--text-3); letter-spacing: 0.02em; font-size: 11px; }
 .sidenav .navsec { margin-top: 18px; }
 .sidenav .navsec h5 {

@@ -53,7 +53,7 @@ export default function ResetPasswordPage() {
   return (
     <main style={{ maxWidth: 380, margin: "0 auto", padding: "12vh 24px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 28 }}>
-        <div style={{ width: 32, height: 32, borderRadius: 8, background: "var(--accent)", display: "grid", placeItems: "center", fontSize: 16, color: "#fff" }}>▲</div>
+        <div style={{ width: 32, height: 32, borderRadius: 8, background: "#fff", display: "grid", placeItems: "center", overflow: "hidden" }}><img src="/lp-mark.png" alt="" width={32} height={32} style={{ display: "block" }} /></div>
         <div>
           <h1 style={{ fontSize: 17, letterSpacing: "0.06em" }}>LPO SALES ENGINE</h1>
           <small style={{ color: "var(--text-3)" }}>Choose a new password</small>

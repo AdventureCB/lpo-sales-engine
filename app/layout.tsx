@@ -10,6 +10,7 @@ import { PageLock } from "./components/PageLock";
 export const metadata: Metadata = {
   title: "LPO Sales Engine",
   description: "Lone Peak Overland internal sales tooling",
+  icons: { icon: "/lp-mark.png", apple: "/lp-mark.png" },
 };
 
 // Fonts for the new UI skin (CSS variables only — the current UI keeps the
