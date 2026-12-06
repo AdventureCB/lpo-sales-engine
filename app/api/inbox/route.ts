@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   let sel = db
     .from("gorgias_tickets")
-    .select("id, subject, status, channel, customer_email, customer_name, assignee_email, assignee_name, tags, excerpt, messages_count, last_message_at, last_received_at, last_sent_at, created_at, closed_at, contact_id, deal_id, match_kind, crm_deals:deal_id ( id, title, status, owner_email, owner_pipedrive_id )")
+    .select("id, subject, status, channel, customer_email, customer_name, assignee_email, assignee_name, tags, excerpt, messages_count, last_message_at, last_received_at, last_sent_at, created_at, closed_at, contact_id, deal_id, match_kind, ai_class, crm_deals:deal_id ( id, title, status, owner_email, owner_pipedrive_id )")
     .eq("trashed", false)
     .order("last_message_at", { ascending: false })
     .limit(400);
@@ -45,7 +45,8 @@ export async function GET(req: NextRequest) {
       lastAt: t.last_message_at, lastReceivedAt: t.last_received_at, lastSentAt: t.last_sent_at, createdAt: t.created_at, closedAt: t.closed_at,
       needsReply: t.status === "open" && !!t.last_received_at && (!t.last_sent_at || t.last_received_at > t.last_sent_at),
       contactId: t.contact_id, dealId: t.deal_id, dealTitle: t.crm_deals?.title ?? null, dealStatus: t.crm_deals?.status ?? null,
-      owner: rep?.name ?? owner, ownerEmail: owner, matchKind: t.match_kind,
+      owner: rep?.name ?? owner, ownerEmail: owner, matchKind: t.match_kind, aiClass: t.ai_class ?? null,
+      noise: !t.deal_id && ["vendor_solicitation", "automated_notification", "spam", "internal"].includes(t.ai_class ?? ""),
       mine: owner === user.email || t.assignee_email === user.email,
     };
   });

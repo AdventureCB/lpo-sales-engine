@@ -18,8 +18,9 @@ interface Ticket {
   assignee: string | null; assigneeEmail: string | null; tags: string[]; excerpt: string | null; count: number | null;
   lastAt: string | null; lastReceivedAt: string | null; lastSentAt: string | null; createdAt: string | null; closedAt: string | null;
   needsReply: boolean; contactId: string | null; dealId: string | null; dealTitle: string | null; dealStatus: string | null;
-  owner: string | null; ownerEmail: string | null; matchKind: string | null; mine: boolean;
+  owner: string | null; ownerEmail: string | null; matchKind: string | null; mine: boolean; aiClass?: string | null; noise?: boolean;
 }
+const CLASS_LABEL: Record<string, string> = { customer_inquiry: "🟢 customer inquiry", existing_customer_support: "🔧 support (unknown customer)", vendor_solicitation: "📣 vendor / pitch", automated_notification: "🤖 automated", spam: "🚫 spam", internal: "🏠 internal", other: "❔ unclear" };
 interface Msg { id: number; from_agent: boolean; public: boolean; channel: string | null; sender_email: string | null; sender_name: string | null; sender_user_email: string | null; subject: string | null; body_text: string | null; body_html: string | null; attachments: { url: string; name: string; content_type?: string; size?: number }[] | null; created_at: string | null; failed_at: string | null }
 interface Detail {
   ticket: any; messages: Msg[];
@@ -41,6 +42,7 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
   const [settings, setSettings] = useState<{ setup_at: string | null; last_reconcile_at: string | null; reply_from_address: string | null } | null>(null);
   const [view, setView] = useState<"open" | "closed" | "all">("open");
   const [mine, setMine] = useState(false);
+  const [showNoise, setShowNoise] = useState(false);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -75,7 +77,9 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
     return () => clearTimeout(t);
   }, [linkQ]);
 
-  const all = tickets ?? [];
+  const everything = tickets ?? [];
+  const noiseCount = everything.filter((t) => t.noise).length;
+  const all = showNoise ? everything : everything.filter((t) => !t.noise);
   const needs = all.filter((t) => t.needsReply).sort((a, b) => (a.lastReceivedAt ?? "").localeCompare(b.lastReceivedAt ?? ""));
   const unmatched = all.filter((t) => !t.needsReply && !t.dealId && t.status === "open");
   const rest = all.filter((t) => !t.needsReply && !(!t.dealId && t.status === "open"));
@@ -94,6 +98,7 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
         <div className="tx-tabs">
           {(["open", "closed", "all"] as const).map((k) => <button key={k} className={view === k ? "active" : ""} onClick={() => setView(k)}>{k === "open" ? `Open${needs.length ? ` · ${needs.length}` : ""}` : k[0].toUpperCase() + k.slice(1)}</button>)}
           <button className={mine ? "active" : ""} style={{ marginLeft: "auto" }} onClick={() => setMine((v) => !v)} title="Only tickets on deals I own or assigned to me">Mine</button>
+          {noiseCount > 0 && <button className={showNoise ? "active" : ""} onClick={() => setShowNoise((v) => !v)} title="Vendors, automated notices, spam and internal mail (AI-triaged) are hidden unless you ask">{showNoise ? "Hide" : "Show"} noise · {noiseCount}</button>}
         </div>
         <div className="tx-threads">
           {tickets === null && <div className="viewsub" style={{ padding: 12 }}>Loading…</div>}
@@ -109,7 +114,7 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
                     <div className="tx-row1"><b>{t.customerName ?? t.customerEmail ?? "Unknown"}</b><span className="tx-time">{t.needsReply ? <span className="tx-wait">{ago(t.lastReceivedAt)} waiting</span> : ago(t.lastAt)}</span></div>
                     <div className="tx-row2"><span className="tx-preview"><b style={{ fontWeight: 600 }}>{t.subject ?? "(no subject)"}</b>{t.excerpt ? ` — ${t.excerpt}` : ""}</span></div>
                     <div className="tx-row3">
-                      {t.dealTitle ? <span className="tx-chip" title={`Deal ${t.dealStatus}`}>{t.dealStatus === "won" ? "🏁 " : ""}{t.dealTitle.slice(0, 26)}</span> : <span className="tx-chip warn">no deal</span>}
+                      {t.dealTitle ? <span className="tx-chip" title={`Deal ${t.dealStatus}`}>{t.dealStatus === "won" ? "🏁 " : ""}{t.dealTitle.slice(0, 26)}</span> : <span className={`tx-chip${t.noise ? "" : " warn"}`} title={t.aiClass ? `AI triage: ${CLASS_LABEL[t.aiClass] ?? t.aiClass}` : undefined}>{t.noise ? (CLASS_LABEL[t.aiClass ?? ""] ?? "noise") : "no deal"}</span>}
                       {t.owner && <span className="tx-chip">{t.owner.split(" ")[0]}</span>}
                       {t.assignee && <span className="tx-chip" title="Gorgias assignee">🎧 {t.assignee.split(" ")[0]}</span>}
                       {t.tags.slice(0, 2).map((g) => <span key={g} className="tx-chip">{g}</span>)}
@@ -187,7 +192,7 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
               {current.customerEmail && <div className="tx-kv">{current.customerEmail}</div>}
               {(detail?.contact?.phones ?? []).slice(0, 2).map((p: any, i: number) => <div key={i} className="tx-kv">{p.e164 ?? p.value}</div>)}
               {detail?.contact?.dnc && <div className="tx-kv" style={{ color: "var(--crit)" }}>DNC</div>}
-              <div className="tx-kv" style={{ color: "var(--text-3)", fontSize: 11.5 }}>{KIND[current.matchKind ?? "none"] ?? current.matchKind}</div>
+              <div className="tx-kv" style={{ color: "var(--text-3)", fontSize: 11.5 }}>{KIND[current.matchKind ?? "none"] ?? current.matchKind}{current.aiClass ? ` · ${CLASS_LABEL[current.aiClass] ?? current.aiClass}` : ""}{detail?.ticket?.ai_reason ? ` — ${detail.ticket.ai_reason}` : ""}</div>
             </div>
             <div className="tx-card">
               <div className="tx-card-title">Deal</div>

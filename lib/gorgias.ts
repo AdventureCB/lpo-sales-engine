@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { envOptional } from "./env";
 import { findContact, normEmail, processIntake, type IntakeSource } from "./intake";
 import { setDealSourceByName } from "./deal-create";
+import { callClaudeTool, logAiUsage } from "./ai";
 
 /**
  * Gorgias (team@ email) ↔ Sales Engine. docs/gorgias-integration.md.
@@ -109,6 +110,47 @@ function customerEmails(t: GTicket): string[] {
   return [...set];
 }
 
+/**
+ * Is this unknown sender a prospective customer? Cheap rules first (bots,
+ * auto-replies, marketing senders), then Haiku on the subject + first message.
+ * Only `customer_inquiry` becomes a deal; everything else is mirrored and
+ * left for a rep to link by hand if they want it.
+ */
+export type TicketClass = "customer_inquiry" | "existing_customer_support" | "vendor_solicitation" | "automated_notification" | "spam" | "internal" | "other";
+const BOT_LOCAL_RE = /^(no-?reply|noreply|donotreply|do-not-reply|notifications?|notify|alerts?|mailer(-daemon)?|newsletter|news|marketing|promo|offers?|pr|press|billing|accounts?|security|bounce|postmaster|hello|team|support|sales|info)(\b|[.+_-])/i;
+export async function classifyTicket(db: SupabaseClient, t: GTicket, first: GMessage | null): Promise<{ cls: TicketClass; reason: string }> {
+  const email = normEmail(t.customer?.email) ?? "";
+  const local = email.split("@")[0] ?? "";
+  const subject = String(t.subject ?? "");
+  const body = String(first?.stripped_text ?? first?.body_text ?? "").trim();
+  if (INTERNAL_RE.test(email)) return { cls: "internal", reason: "our domain" };
+  if (/^(automatic reply|auto(matic)?[- ]?reply|out of office)/i.test(subject)) return { cls: "automated_notification", reason: "auto-reply subject" };
+  if (BOT_LOCAL_RE.test(local)) return { cls: /^(hello|team|support|sales|info)/i.test(local) ? "vendor_solicitation" : "automated_notification", reason: `sender ${local}@` };
+  if (!body && !subject) return { cls: "other", reason: "empty" };
+  try {
+    const call = await callClaudeTool({
+      tier: "haiku",
+      systemCached: "You triage emails arriving at team@ for Lone Peak Overland, a company that builds and sells truck campers (and accessories) to consumers. Decide what kind of sender this is. A customer_inquiry is a real person asking about buying, pricing, fit for their truck, demos, availability, financing, a build, or ordering. existing_customer_support is a real person who already owns a Lone Peak product and needs help (warranty, parts, install, damage, order status). vendor_solicitation is any business pitching services, partnerships, sponsorships, media, SEO, agencies, expos, suppliers, freight. automated_notification is a system or SaaS email (receipts, alerts, security, platform notices). spam is phishing / copyright-threat scams / bulk junk. Use `other` only when truly unclear.",
+      user: `From: ${t.customer?.name ?? ""} <${email}>
+Channel: ${t.channel ?? ""}
+Subject: ${subject}
+
+${body.slice(0, 2500)}`,
+      maxTokens: 200,
+      tool: {
+        name: "triage_email",
+        description: "Classify the sender of an inbound email.",
+        input_schema: { type: "object", properties: { kind: { type: "string", enum: ["customer_inquiry", "existing_customer_support", "vendor_solicitation", "automated_notification", "spam", "other"] }, reason: { type: "string", description: "≤ 12 words" } }, required: ["kind", "reason"] },
+      },
+    });
+    await logAiUsage(db, { dealId: null, task: "gorgias_triage", tier: "haiku", call }).catch(() => {});
+    const k = call.input?.kind as TicketClass | undefined;
+    return { cls: k ?? "other", reason: String(call.input?.reason ?? "").slice(0, 200) };
+  } catch (e) {
+    return { cls: "other", reason: `classifier failed: ${e instanceof Error ? e.message.slice(0, 80) : "error"}` };
+  }
+}
+
 async function gorgiasSource(db: SupabaseClient): Promise<IntakeSource | null> {
   const { data } = await db.from("intake_sources").select("*").eq("adapter", "gorgias").eq("enabled", true).limit(1).maybeSingle();
   return (data as IntakeSource | null) ?? null;
@@ -118,9 +160,9 @@ async function gorgiasSource(db: SupabaseClient): Promise<IntakeSource | null> {
  * Decide who a ticket belongs to. Returns the contact/deal to attach and how
  * we got there. Creates records when Kyle's rules say so (see header).
  */
-export async function matchTicket(db: SupabaseClient, t: GTicket, firstMessage: GMessage | null): Promise<{ contactId: string | null; dealId: string | null; kind: string }> {
+export async function matchTicket(db: SupabaseClient, t: GTicket, firstMessage: GMessage | null, opts: { backfill?: boolean } = {}): Promise<{ contactId: string | null; dealId: string | null; kind: string; cls?: TicketClass; clsReason?: string }> {
   const emails = customerEmails(t);
-  if (emails.length === 0) return { contactId: null, dealId: null, kind: normEmail(t.customer?.email) ? "internal" : "none" };
+  if (emails.length === 0) return { contactId: null, dealId: null, kind: normEmail(t.customer?.email) ? "internal" : "none", cls: "internal" };
 
   // 1. Known contact → their open deal, else the latest one.
   for (const email of emails) {
@@ -156,10 +198,14 @@ export async function matchTicket(db: SupabaseClient, t: GTicket, firstMessage: 
     }
   }
 
-  // 3. Anyone else who wrote to us → intake engine (routed like any new lead).
-  //    Only customer-initiated tickets become deals; an agent-started thread to
-  //    an unknown address is left unlinked for a rep to decide.
+  // 3. Anyone else who wrote to us: classify first — only a real customer
+  //    inquiry becomes a deal (routed like any new lead). Vendors, bots, spam
+  //    and support mail from unknown people are mirrored but left unlinked.
+  //    Backfilled history never creates deals. Agent-started threads to an
+  //    unknown address are left for a rep to decide.
   if (firstMessage && !firstMessage.from_agent) {
+    const { cls, reason } = await classifyTicket(db, t, firstMessage);
+    if (cls !== "customer_inquiry" || opts.backfill) return { contactId: null, dealId: null, kind: "none", cls, clsReason: reason };
     const src = await gorgiasSource(db);
     if (src) {
       const r = await processIntake(db, src, {
@@ -170,12 +216,13 @@ export async function matchTicket(db: SupabaseClient, t: GTicket, firstMessage: 
       });
       if (r.dealId) {
         const { data: d } = await db.from("crm_deals").select("contact_id").eq("id", r.dealId).maybeSingle();
-        return { contactId: d?.contact_id ?? null, dealId: r.dealId, kind: "intake" };
+        return { contactId: d?.contact_id ?? null, dealId: r.dealId, kind: "intake", cls, clsReason: reason };
       }
       // DNC / skipped: still try to attach to the contact for history.
       const contact = await findContact(db, emails[0], null);
-      if (contact) return { contactId: contact.id, dealId: null, kind: "contact" };
+      if (contact) return { contactId: contact.id, dealId: null, kind: "contact", cls, clsReason: reason };
     }
+    return { contactId: null, dealId: null, kind: "none", cls, clsReason: reason };
   }
   return { contactId: null, dealId: null, kind: "none" };
 }
@@ -184,7 +231,7 @@ const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.slice(0, n) : n
 const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null);
 
 /** Pull one ticket + all its messages, mirror it, link it, write timeline rows. */
-export async function syncTicket(db: SupabaseClient, ticketId: number, opts: { auth?: GorgiasAuth; relink?: boolean } = {}): Promise<{ ticketId: number; dealId: string | null; contactId: string | null; kind: string; newMessages: number }> {
+export async function syncTicket(db: SupabaseClient, ticketId: number, opts: { auth?: GorgiasAuth; relink?: boolean; backfill?: boolean } = {}): Promise<{ ticketId: number; dealId: string | null; contactId: string | null; kind: string; newMessages: number }> {
   const [t, messages] = await Promise.all([gorgiasFetch<GTicket>(`/tickets/${ticketId}`, {}, opts.auth), listAllMessages(ticketId, opts.auth)]);
   messages.sort((a, b) => String(a.created_datetime ?? "").localeCompare(String(b.created_datetime ?? "")));
   const customerMsgs = messages.filter((m) => !m.from_agent && m.public !== false);
@@ -192,8 +239,11 @@ export async function syncTicket(db: SupabaseClient, ticketId: number, opts: { a
   const last = messages[messages.length - 1];
 
   // Existing link wins unless asked to relink (a rep moved it) — matching only runs for new tickets.
-  const { data: existing } = await db.from("gorgias_tickets").select("contact_id, deal_id, match_kind").eq("id", ticketId).maybeSingle();
-  let link = existing && existing.match_kind && !opts.relink ? { contactId: existing.contact_id, dealId: existing.deal_id, kind: existing.match_kind } : await matchTicket(db, t, messages[0] ?? null);
+  const { data: existing } = await db.from("gorgias_tickets").select("contact_id, deal_id, match_kind, ai_class, ai_reason").eq("id", ticketId).maybeSingle();
+  let link: { contactId: string | null; dealId: string | null; kind: string; cls?: TicketClass; clsReason?: string } =
+    existing && existing.match_kind && !opts.relink
+      ? { contactId: existing.contact_id, dealId: existing.deal_id, kind: existing.match_kind, cls: (existing.ai_class as TicketClass) ?? undefined, clsReason: existing.ai_reason ?? undefined }
+      : await matchTicket(db, t, messages[0] ?? null, { backfill: opts.backfill });
   // A ticket linked to a contact that since gained a deal: adopt it.
   if (link.contactId && !link.dealId) {
     const { data: d } = await db.from("crm_deals").select("id").eq("contact_id", link.contactId).order("status", { ascending: true }).order("updated_at", { ascending: false }).limit(1).maybeSingle();
@@ -212,6 +262,7 @@ export async function syncTicket(db: SupabaseClient, ticketId: number, opts: { a
     last_sent_at: iso(agentMsgs[agentMsgs.length - 1]?.created_datetime),
     created_at: iso(t.created_datetime), updated_at: iso(t.updated_datetime), closed_at: iso(t.closed_datetime),
     contact_id: link.contactId, deal_id: link.dealId, match_kind: link.kind, trashed: !!t.trashed_datetime,
+    ai_class: link.cls ?? existing?.ai_class ?? null, ai_reason: link.clsReason ?? existing?.ai_reason ?? null,
     raw: { customer: t.customer ?? null, assignee_team: t.assignee_team ?? null, meta: t.meta ?? null }, synced_at: new Date().toISOString(),
   }, { onConflict: "id" });
 
@@ -282,6 +333,8 @@ export async function syncTicket(db: SupabaseClient, ticketId: number, opts: { a
 export async function reconcile(db: SupabaseClient, opts: { since: string; deadlineMs?: number; max?: number }): Promise<{ checked: number; synced: number; errors: string[] }> {
   const deadline = opts.deadlineMs ?? Date.now() + 90_000;
   const out = { checked: 0, synced: 0, errors: [] as string[] };
+  const { data: st } = await db.from("gorgias_settings").select("setup_at").eq("id", true).maybeSingle();
+  const setupAt = st?.setup_at ? Date.parse(st.setup_at) : 0;
   let cursor: string | null = null;
   outer: for (let page = 0; page < 20; page++) {
     const res: any = await gorgiasFetch<any>(`/tickets?order_by=updated_datetime:desc&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
@@ -289,8 +342,9 @@ export async function reconcile(db: SupabaseClient, opts: { since: string; deadl
       if ((t.updated_datetime ?? "") < opts.since) break outer;
       out.checked++;
       const { data: mine } = await db.from("gorgias_tickets").select("updated_at, messages_count").eq("id", t.id).maybeSingle();
-      if (mine && mine.updated_at && iso(t.updated_datetime) === mine.updated_at && mine.messages_count === t.messages_count) continue;
-      try { await syncTicket(db, t.id); out.synced++; } catch (e) { out.errors.push(`${t.id}: ${e instanceof Error ? e.message : String(e)}`); }
+      // Unchanged since we last mirrored it → skip (compare instants; Postgres renders +00:00, Gorgias Z).
+      if (mine?.updated_at && Date.parse(mine.updated_at) === Date.parse(t.updated_datetime) && mine.messages_count === t.messages_count) continue;
+      try { await syncTicket(db, t.id, { backfill: Date.parse(t.created_datetime ?? "") < setupAt }); out.synced++; } catch (e) { out.errors.push(`${t.id}: ${e instanceof Error ? e.message : String(e)}`); }
       if (Date.now() > deadline || (opts.max && out.synced >= opts.max)) break outer;
       await new Promise((r) => setTimeout(r, 700));
     }
