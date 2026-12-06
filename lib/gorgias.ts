@@ -341,9 +341,9 @@ export async function reconcile(db: SupabaseClient, opts: { since: string; deadl
     for (const t of res.data ?? []) {
       if ((t.updated_datetime ?? "") < opts.since) break outer;
       out.checked++;
-      const { data: mine } = await db.from("gorgias_tickets").select("updated_at, messages_count").eq("id", t.id).maybeSingle();
-      // Unchanged since we last mirrored it → skip (compare instants; Postgres renders +00:00, Gorgias Z).
-      if (mine?.updated_at && Date.parse(mine.updated_at) === Date.parse(t.updated_datetime) && mine.messages_count === t.messages_count) continue;
+      const { data: mine } = await db.from("gorgias_tickets").select("updated_at, messages_count, match_kind").eq("id", t.id).maybeSingle();
+      // Unchanged since we last mirrored it → skip (compare instants; Postgres renders +00:00, Gorgias Z). An unlinked ticket always re-syncs so it gets triaged.
+      if (mine?.match_kind && mine.updated_at && Date.parse(mine.updated_at) === Date.parse(t.updated_datetime) && mine.messages_count === t.messages_count) continue;
       try { await syncTicket(db, t.id, { backfill: Date.parse(t.created_datetime ?? "") < setupAt }); out.synced++; } catch (e) { out.errors.push(`${t.id}: ${e instanceof Error ? e.message : String(e)}`); }
       if (Date.now() > deadline || (opts.max && out.synced >= opts.max)) break outer;
       await new Promise((r) => setTimeout(r, 700));
