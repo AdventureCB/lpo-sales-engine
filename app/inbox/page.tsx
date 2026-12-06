@@ -3,7 +3,7 @@ import { AppShell } from "../components/AppShell";
 import { InboxWorkspace } from "../components/InboxWorkspace";
 import { getSessionUser } from "@/lib/auth";
 
-export const metadata = { title: "Inbox · LPO Sales Engine" };
+export const metadata = { title: "Gorgias · LPO Sales Engine" };
 
 export default async function InboxPage() {
   const user = await getSessionUser();

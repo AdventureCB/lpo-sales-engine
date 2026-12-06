@@ -131,7 +131,7 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
 
       <section className="tx-chat">
         {!open || !current ? (
-          <div className="tx-empty"><NavIcon name="inbox" size={28} /><div>Pick a conversation</div><small>{needs.length ? `${needs.length} waiting on a reply` : "Nobody is waiting on a reply"}</small></div>
+          <div className="tx-empty"><NavIcon name="inbox" size={28} /><div>Gorgias · team@</div><small>{needs.length ? `${needs.length} waiting on a reply` : "Nobody is waiting on a reply"}</small></div>
         ) : (
           <>
             <div className="tx-chat-head">
