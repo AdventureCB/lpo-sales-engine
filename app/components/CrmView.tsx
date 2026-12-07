@@ -777,6 +777,8 @@ export function CrmView({ isAdmin, defaultOwner }: { isAdmin: boolean; defaultOw
           <option value="east">🌎 East</option>
         </select>
 
+        {/* Filter + Sort stay side by side however the selects wrap (Kyle 12/7) */}
+        <div style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
         <div style={{ position: "relative" }}>
           <button className={`btn ${activeAdvCount ? "primary" : "ghost"}`} style={{ padding: "8px 14px", fontSize: 13.5 }} onClick={() => { setFilterOpen((v) => !v); setSortOpen(false); }}>
             🔎 Filter{activeAdvCount ? ` (${activeAdvCount})` : ""}
@@ -897,6 +899,7 @@ export function CrmView({ isAdmin, defaultOwner }: { isAdmin: boolean; defaultOw
               </div>
             </>
           )}
+        </div>
         </div>
       </div>
 

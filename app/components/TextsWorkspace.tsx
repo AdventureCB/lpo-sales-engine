@@ -61,6 +61,9 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
   const roster = useRoster();
   const [repSel, setRepSel] = useState<string>(() => { try { return sessionStorage.getItem("textsRep") ?? ""; } catch { return ""; } });
   const [filt, setFilt] = useState<Filt>("");
+  type SortBy = "wait" | "newest" | "oldest" | "name";
+  const [sortBy, setSortBy] = useState<SortBy>(() => { try { return (localStorage.getItem("textsSort") as SortBy) || "wait"; } catch { return "wait"; } });
+  const pickSort = (v: SortBy) => { setSortBy(v); try { localStorage.setItem("textsSort", v); } catch {} };
   const listRef = useRef<HTMLDivElement>(null);
 
   const loadThreads = useCallback(() =>
@@ -113,13 +116,23 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
     : filt === "campaign" ? !!t.campaignReply
     : filt === "hot" ? isHot(t)
     : true);
-  const needs = lensed.filter((t) => t.awaitingReply && !isSnoozed(t)).sort((a, b) => a.lastAt.localeCompare(b.lastAt)); // oldest wait first
-  const promised = lensed.filter((t) => !t.awaitingReply && !!t.promised && !isSnoozed(t)).sort((a, b) => a.lastAt.localeCompare(b.lastAt));
-  const waiting = lensed.filter((t) => !t.awaitingReply && !t.promised && !isSnoozed(t)).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
-  const snoozed = lensed.filter(isSnoozed).sort((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? ""));
+  // Sort (Kyle 12/7): "wait" = the triage default (longest-unreplied first, waiting-on-them newest first);
+  // the others apply one order to every section.
+  const byName = (a: Thread, b: Thread) => (a.contactName ?? a.phone).localeCompare(b.contactName ?? b.phone);
+  const order = (list: Thread[], waitDefault: "asc" | "desc") => {
+    const l = [...list];
+    if (sortBy === "newest") return l.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+    if (sortBy === "oldest") return l.sort((a, b) => a.lastAt.localeCompare(b.lastAt));
+    if (sortBy === "name") return l.sort(byName);
+    return waitDefault === "asc" ? l.sort((a, b) => a.lastAt.localeCompare(b.lastAt)) : l.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  };
+  const needs = order(lensed.filter((t) => t.awaitingReply && !isSnoozed(t)), "asc"); // longest wait first
+  const promised = order(lensed.filter((t) => !t.awaitingReply && !!t.promised && !isSnoozed(t)), "asc");
+  const waiting = order(lensed.filter((t) => !t.awaitingReply && !t.promised && !isSnoozed(t)), "desc");
+  const snoozed = sortBy === "wait" ? lensed.filter(isSnoozed).sort((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")) : order(lensed.filter(isSnoozed), "desc");
   const sections: { key: string; title: string; items: Thread[]; hint?: string }[] = tab === "inbox"
     ? [{ key: "needs", title: "Needs reply", items: needs, hint: "they wrote last" }, { key: "promised", title: "You promised", items: promised, hint: "your last text was a commitment, 24h+ ago" }, { key: "waiting", title: "Waiting on them", items: waiting }, { key: "snoozed", title: "Snoozed", items: snoozed }]
-    : [{ key: tab, title: tab === "fav" ? "Favorites" : tab === "done" ? "Done" : "All", items: lensed.sort((a, b) => b.lastAt.localeCompare(a.lastAt)) }];
+    : [{ key: tab, title: tab === "fav" ? "Favorites" : tab === "done" ? "Done" : "All", items: order(lensed, "desc") }];
   const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const current = all.find((t) => t.phone === open) ?? null;
 
@@ -165,8 +178,14 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
           {([["inbox", `Inbox${needs.length ? ` · ${needs.length}` : ""}`], ["fav", "⭐"], ["done", "Done"], ["all", "All"]] as const).map(([k, l]) => (
             <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{l}</button>
           ))}
+          <select className="vmsel" style={{ width: "auto", marginLeft: "auto", padding: "3px 24px 3px 8px", fontSize: 12.5 }} value={sortBy} onChange={(e) => pickSort(e.target.value as SortBy)} title="Sort conversations">
+            <option value="wait">Longest waiting first</option>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name">Name A–Z</option>
+          </select>
           {isAdmin && (
-            <select className="vmsel" style={{ width: "auto", marginLeft: "auto", padding: "3px 24px 3px 8px", fontSize: 12.5 }} value={repSel} onChange={(e) => { setRepSel(e.target.value); setThreads(null); try { sessionStorage.setItem("textsRep", e.target.value); } catch {} }} title="Whose line">
+            <select className="vmsel" style={{ width: "auto", padding: "3px 24px 3px 8px", fontSize: 12.5 }} value={repSel} onChange={(e) => { setRepSel(e.target.value); setThreads(null); try { sessionStorage.setItem("textsRep", e.target.value); } catch {} }} title="Whose line">
               <option value="">All reps</option>
               {roster.active.filter((r) => r.email).map((r) => <option key={r.id} value={r.email!}>{r.name}</option>)}
             </select>

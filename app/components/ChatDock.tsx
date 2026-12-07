@@ -119,6 +119,7 @@ function ChatDockWindow({
   onOpenDeal: (dealId: string) => void;
 }) {
   const [incoming, setIncoming] = useState(0);
+  const [extra, setExtra] = useState(0); // compose box growth → window grows the same amount
   const btn: React.CSSProperties = { border: "none", background: "none", cursor: "pointer", color: "var(--text-3)", fontSize: 13, padding: "2px 4px", lineHeight: 1 };
   return (
     <div
@@ -127,7 +128,8 @@ function ChatDockWindow({
       style={{
         pointerEvents: "auto",
         width: 320,
-        height: 430,
+        height: 430 + extra,
+        maxHeight: "calc(100vh - 16px)",
         padding: 0,
         display: "flex",
         flexDirection: "column",
@@ -140,6 +142,7 @@ function ChatDockWindow({
         name={chat.name}
         dealId={chat.dealId}
         onNewIncoming={setIncoming}
+        onComposeGrow={setExtra}
         header={
           <div className="tx-chat-head tx-dock-head" style={{ gap: 6, padding: "8px 10px" }}>
             <b style={{ fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }} title={chat.phone}>

@@ -83,6 +83,7 @@ export function ChatWindow({
   quickLinks,
   embedded,
   tzOffset,
+  onComposeGrow,
 }: {
   phone: string;
   name?: string | null;
@@ -94,6 +95,7 @@ export function ChatWindow({
   quickLinks?: { booking?: string | null; savedBuilds?: string[]; quote?: string | null } | null; // for /book /build /quote
   embedded?: boolean; // Texts workspace centre pane (not the dock): polls faster, listens for pushed drafts
   tzOffset?: number | null; // customer's UTC offset (hours) for "their time" scheduling + the late-night nudge
+  onComposeGrow?: (extraPx: number) => void; // dock: how much taller than one line the compose box is (window grows to match)
 }) {
   const [messages, setMessages] = useState<Msg[] | null>(null);
   const [compose, setCompose] = useState("");
@@ -152,11 +154,18 @@ export function ChatWindow({
   // Auto-grow the compose box with WRAPPED height (not just explicit
   // newlines) — long texts were scrolling out of a one-line box. Covers
   // typing, macro inserts, and the post-send reset alike.
+  // Cap: workspace pane 140px; pop-out half the window; dock = as tall as the
+  // screen allows (the window grows with it until its top reaches the top of
+  // the main window — then the box scrolls).
   useEffect(() => {
     const el = composeRef.current;
     if (!el) return;
+    const BASE = 36, DOCK_H = 430, MARGIN = 16;
+    const cap = embedded ? 140 : standalone ? Math.max(140, Math.round(window.innerHeight * 0.5)) : Math.max(140, BASE + Math.max(0, window.innerHeight - MARGIN - DOCK_H));
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+    const h = Math.min(el.scrollHeight, cap);
+    el.style.height = `${h}px`;
+    onComposeGrow?.(Math.max(0, h - BASE));
   });
 
   const load = useCallback(
