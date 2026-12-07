@@ -78,14 +78,18 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
   }, [linkQ]);
 
   const everything = tickets ?? [];
-  const noiseCount = everything.filter((t) => t.noise).length;
-  const all = showNoise ? everything : everything.filter((t) => !t.noise);
+  const noiseList = everything.filter((t) => t.noise);
+  const noiseCount = noiseList.length;
+  const all = everything.filter((t) => !t.noise);
   const needs = all.filter((t) => t.needsReply).sort((a, b) => (a.lastReceivedAt ?? "").localeCompare(b.lastReceivedAt ?? ""));
   const unmatched = all.filter((t) => !t.needsReply && !t.dealId && t.status === "open");
   const rest = all.filter((t) => !t.needsReply && !(!t.dealId && t.status === "open"));
+  // Noise (vendors / automated / spam / internal, AI-triaged) is never hidden —
+  // it sits in its own collapsed section at the bottom so our counts match
+  // what the team sees in Gorgias (12/7).
   const sections = view === "open"
-    ? [{ key: "needs", title: "Needs reply", items: needs, hint: "customer wrote last" }, { key: "unmatched", title: "No deal yet", items: unmatched, hint: "link or create" }, { key: "rest", title: "Waiting on them", items: rest }]
-    : [{ key: view, title: view === "closed" ? "Closed" : "All", items: all }];
+    ? [{ key: "needs", title: "Needs reply", items: needs, hint: "customer wrote last" }, { key: "unmatched", title: "No deal yet", items: unmatched, hint: "link or create" }, { key: "rest", title: "Waiting on them", items: rest }, { key: "noise", title: "Noise", items: noiseList, hint: "vendors · automated · spam", collapsed: true }]
+    : [{ key: view, title: view === "closed" ? "Closed" : "All", items: all }, { key: "noise", title: "Noise", items: noiseList, hint: "vendors · automated · spam", collapsed: true }];
   const current = useMemo(() => all.find((t) => t.id === open) ?? null, [all, open]);
   const notSetUp = settings && !settings.setup_at;
 
@@ -98,16 +102,18 @@ export function InboxWorkspace({ isAdmin, me }: { isAdmin: boolean; me: string }
         <div className="tx-tabs">
           {(["open", "closed", "all"] as const).map((k) => <button key={k} className={view === k ? "active" : ""} onClick={() => setView(k)}>{k === "open" ? `Open${needs.length ? ` · ${needs.length}` : ""}` : k[0].toUpperCase() + k.slice(1)}</button>)}
           <button className={mine ? "active" : ""} style={{ marginLeft: "auto" }} onClick={() => setMine((v) => !v)} title="Only tickets on deals I own or assigned to me">Mine</button>
-          {noiseCount > 0 && <button className={showNoise ? "active" : ""} onClick={() => setShowNoise((v) => !v)} title="Vendors, automated notices, spam and internal mail (AI-triaged) are hidden unless you ask">{showNoise ? "Hide" : "Show"} noise · {noiseCount}</button>}
+
         </div>
         <div className="tx-threads">
           {tickets === null && <div className="viewsub" style={{ padding: 12 }}>Loading…</div>}
           {notSetUp && <div className="viewsub" style={{ padding: 12 }}>Gorgias isn't connected yet{isAdmin ? " — add the API key in Vercel and run setup (docs/gorgias-integration.md)." : "."}</div>}
           {tickets !== null && all.length === 0 && !notSetUp && <div className="viewsub" style={{ padding: 12 }}>{view === "open" ? "Inbox zero." : "Nothing here."}</div>}
-          {sections.map((s) => s.items.length > 0 && (
+          {sections.map((s: { key: string; title: string; items: Ticket[]; hint?: string; collapsed?: boolean }) => s.items.length > 0 && (
             <div key={s.key}>
-              <div className="tx-section">{s.title} <span>{s.items.length}</span>{s.hint && <em>{s.hint}</em>}</div>
-              {s.items.map((t) => (
+              <div className="tx-section" style={s.collapsed ? { cursor: "pointer" } : undefined} onClick={s.collapsed ? () => setShowNoise((v) => !v) : undefined} title={s.collapsed ? (showNoise ? "Collapse" : "Expand") : undefined}>
+                {s.collapsed ? (showNoise ? "▾ " : "▸ ") : ""}{s.title} <span>{s.items.length}</span>{s.hint && <em>{s.hint}</em>}
+              </div>
+              {(!s.collapsed || showNoise) && s.items.map((t) => (
                 <div key={t.id} className={`tx-thread${open === t.id ? " open" : ""}${t.needsReply ? " needs" : ""}`} onClick={() => setOpen(t.id)}>
                   <div className="tx-avatar" style={{ background: `hsl(${hue(t.customerEmail ?? String(t.id))} 45% 32%)` }}>{initials(t.customerName, t.customerEmail)}</div>
                   <div className="tx-main">

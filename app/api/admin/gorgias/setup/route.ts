@@ -31,6 +31,11 @@ export async function GET(req: Request) {
       db.from("gorgias_webhook_log").select("id", { count: "exact", head: true }).gte("received_at", new Date(Date.now() - 86_400_000).toISOString()),
     ]);
     // ?probe=N → compare Gorgias' N most recently updated tickets with the mirror (status / message count / last message) to find drift.
+    const msgProbe = new URL(req.url).searchParams.get("messages");
+    if (msgProbe) {
+      const page: any = await gorgiasFetch<any>(`/tickets/${Number(msgProbe)}/messages?limit=100`);
+      return NextResponse.json({ count: (page.data ?? []).length, keys: Object.keys(page), meta: page.meta ?? null, firstKeys: Object.keys(page.data?.[0] ?? {}) });
+    }
     const probeN = Number(new URL(req.url).searchParams.get("probe") ?? 0);
     if (probeN > 0) {
       const live: any[] = [];
