@@ -89,14 +89,14 @@ export async function whoAmI(auth: GorgiasAuth): Promise<{ id: number; email: st
 type GTicket = Record<string, any>;
 type GMessage = Record<string, any>;
 
+/** The messages list is PAGE-based (30 per page, meta.nb_pages / next_page), unlike tickets (cursor). */
 async function listAllMessages(ticketId: number, auth?: GorgiasAuth): Promise<GMessage[]> {
   const out: GMessage[] = [];
-  let cursor: string | null = null;
-  for (let i = 0; i < 10; i++) {
-    const page: any = await gorgiasFetch<any>(`/tickets/${ticketId}/messages?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, {}, auth);
-    out.push(...(page.data ?? []));
-    cursor = page.meta?.next_cursor ?? null;
-    if (!cursor) break;
+  for (let page = 1; page <= 20; page++) {
+    const res: any = await gorgiasFetch<any>(`/tickets/${ticketId}/messages?limit=100&page=${page}`, {}, auth);
+    out.push(...(res.data ?? []));
+    const pages = Number(res.meta?.nb_pages ?? 1);
+    if (!res.meta?.next_page || page >= pages || !(res.data ?? []).length) break;
   }
   return out;
 }
