@@ -30,6 +30,34 @@ export async function GET(req: Request) {
       db.from("gorgias_tickets").select("id", { count: "exact", head: true }),
       db.from("gorgias_webhook_log").select("id", { count: "exact", head: true }).gte("received_at", new Date(Date.now() - 86_400_000).toISOString()),
     ]);
+    // ?probe=N → compare Gorgias' N most recently updated tickets with the mirror (status / message count / last message) to find drift.
+    const probeN = Number(new URL(req.url).searchParams.get("probe") ?? 0);
+    if (probeN > 0) {
+      const live: any[] = [];
+      let cursor: string | null = null;
+      while (live.length < probeN) {
+        const page: any = await gorgiasFetch<any>(`/tickets?limit=${Math.min(100, probeN - live.length)}&order_by=updated_datetime:desc${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        live.push(...(page.data ?? []));
+        cursor = page.meta?.next_cursor ?? null;
+        if (!cursor || !(page.data ?? []).length) break;
+      }
+      const { data: mine } = await db.from("gorgias_tickets").select("id, status, messages_count, last_message_at, updated_at, assignee_email").in("id", live.map((t) => t.id));
+      const byId = new Map((mine ?? []).map((m) => [Number(m.id), m]));
+      const drift = live.map((t) => {
+        const m = byId.get(Number(t.id));
+        const diff: string[] = [];
+        if (!m) diff.push("missing");
+        else {
+          if (m.status !== t.status) diff.push(`status ${m.status}→${t.status}`);
+          if (m.messages_count !== t.messages_count) diff.push(`msgs ${m.messages_count}→${t.messages_count}`);
+          if ((m.assignee_email ?? null) !== (t.assignee_user?.email ?? null)) diff.push(`assignee ${m.assignee_email ?? "-"}→${t.assignee_user?.email ?? "-"}`);
+          if (Math.abs(Date.parse(m.updated_at ?? "") - Date.parse(t.updated_datetime)) > 1000) diff.push(`updated ${m.updated_at}→${t.updated_datetime}`);
+        }
+        return diff.length ? { id: t.id, subject: String(t.subject ?? "").slice(0, 50), diff } : null;
+      }).filter(Boolean);
+      const liveOpen = live.filter((t) => t.status === "open").length;
+      return NextResponse.json({ probed: live.length, liveOpenInSample: liveOpen, drift });
+    }
     const probe = await gorgiasFetch<any>("/tickets?limit=1&order_by=updated_datetime:desc");
     return NextResponse.json({ configured: true, me, settings: s, mirroredTickets: tickets ?? 0, webhooks24h: hooks ?? 0, latestTicket: probe?.data?.[0] ? { id: probe.data[0].id, subject: probe.data[0].subject, updated: probe.data[0].updated_datetime } : null });
   } catch (e) {
