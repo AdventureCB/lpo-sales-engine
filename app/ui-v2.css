@@ -333,7 +333,9 @@ html[data-ui="v2"] .milestone-banner { background: linear-gradient(135deg, #ff7a
 
 /* Subtle page entrance — content settles into place. */
 @media (prefers-reduced-motion: no-preference) {
-  html[data-ui="v2"] main > * { animation: v2rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  html[data-ui="v2"] main > * { animation: v2rise 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  /* A block with an open dropdown must paint above its later siblings (CRM filters / sort / columns). */
+  html[data-ui="v2"] main > *:has(.dropdown-menu) { position: relative; z-index: 20; animation: none; }
   @keyframes v2rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 }
 
