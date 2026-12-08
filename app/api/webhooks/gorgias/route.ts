@@ -2,7 +2,7 @@ import { NextResponse, after } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { supabaseAdmin } from "@/lib/supabase";
 import { isAuthorizedCron } from "@/lib/cron";
-import { syncTicket, webhookSecret } from "@/lib/gorgias";
+import { syncTicket, webhookSecret, TicketBusy } from "@/lib/gorgias";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,11 +46,19 @@ export async function POST(req: Request) {
   if (!Number.isFinite(ticketId) || ticketId <= 0) return NextResponse.json({ ok: true, ignored: "no ticket id" });
 
   after(async () => {
-    try {
-      await syncTicket(db, ticketId);
-      if (log) await db.from("gorgias_webhook_log").update({ processed_at: new Date().toISOString() }).eq("id", log.id);
-    } catch (e) {
-      if (log) await db.from("gorgias_webhook_log").update({ error: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).eq("id", log.id);
+    // Gorgias sends 3–4 events per ticket within a second; only one sync runs at a
+    // time per ticket. A worker that finds the ticket busy waits and syncs once more
+    // so a message that arrived after the first fetch still lands.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await syncTicket(db, ticketId);
+        if (log) await db.from("gorgias_webhook_log").update({ processed_at: new Date().toISOString(), error: attempt ? `after ${attempt} wait(s)` : null }).eq("id", log.id);
+        return;
+      } catch (e) {
+        if (e instanceof TicketBusy && attempt < 2) { await new Promise((r) => setTimeout(r, 4000)); continue; }
+        if (log) await db.from("gorgias_webhook_log").update({ error: (e instanceof Error ? e.message : String(e)).slice(0, 500) }).eq("id", log.id);
+        return;
+      }
     }
   });
   return NextResponse.json({ ok: true });

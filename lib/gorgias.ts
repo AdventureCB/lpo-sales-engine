@@ -230,8 +230,19 @@ export async function matchTicket(db: SupabaseClient, t: GTicket, firstMessage: 
 const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.slice(0, n) : null);
 const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null);
 
-/** Pull one ticket + all its messages, mirror it, link it, write timeline rows. */
+export class TicketBusy extends Error { constructor(id: number) { super(`ticket ${id} is being synced by another worker`); } }
+
+/** Pull one ticket + all its messages, mirror it, link it, write timeline rows. One worker per ticket at a time (60 s lease). */
 export async function syncTicket(db: SupabaseClient, ticketId: number, opts: { auth?: GorgiasAuth; relink?: boolean; backfill?: boolean } = {}): Promise<{ ticketId: number; dealId: string | null; contactId: string | null; kind: string; newMessages: number }> {
+  const { data: claimed } = await db.rpc("gorgias_claim_ticket", { p_ticket: ticketId });
+  if (claimed === false) throw new TicketBusy(ticketId);
+  try {
+    return await syncTicketInner(db, ticketId, opts);
+  } finally {
+    await db.rpc("gorgias_release_ticket", { p_ticket: ticketId }).then(() => {}, () => {});
+  }
+}
+async function syncTicketInner(db: SupabaseClient, ticketId: number, opts: { auth?: GorgiasAuth; relink?: boolean; backfill?: boolean }): Promise<{ ticketId: number; dealId: string | null; contactId: string | null; kind: string; newMessages: number }> {
   const [t, messages] = await Promise.all([gorgiasFetch<GTicket>(`/tickets/${ticketId}`, {}, opts.auth), listAllMessages(ticketId, opts.auth)]);
   messages.sort((a, b) => String(a.created_datetime ?? "").localeCompare(String(b.created_datetime ?? "")));
   const customerMsgs = messages.filter((m) => !m.from_agent && m.public !== false);

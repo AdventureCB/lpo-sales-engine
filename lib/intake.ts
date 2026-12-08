@@ -340,17 +340,19 @@ export async function processIntake(
   const phone = normPhone(payload.phone);
   const externalId = payload.externalId ? String(payload.externalId).slice(0, 120) : null;
 
+  // Claim first (12/8): with an external id, the audit row is inserted as
+  // 'processing' BEFORE any work, so a concurrent twin (Gorgias fires three
+  // webhooks in one second) hits the unique index and stops instead of creating
+  // a second contact + deal. The final outcome then updates that same row.
+  let claimId: string | null = null;
   const log = async (r: IntakeResult) => {
+    const row = {
+      source_id: source.id, external_id: externalId, email, phone, action: r.action, deal_id: r.dealId ?? null,
+      detail: { ...(payload.meta ?? {}), note: r.detail, value_cents: payload.valueCents, link: payload.link },
+    };
     try {
-      await db.from("intake_events").insert({
-        source_id: source.id,
-        external_id: externalId,
-        email,
-        phone,
-        action: r.action,
-        deal_id: r.dealId ?? null,
-        detail: { ...(payload.meta ?? {}), note: r.detail, value_cents: payload.valueCents, link: payload.link },
-      });
+      if (claimId) await db.from("intake_events").update(row).eq("id", claimId);
+      else await db.from("intake_events").insert(row);
     } catch {} // unique violation = concurrent duplicate; outcome already logged
     return r;
   };
@@ -358,16 +360,15 @@ export async function processIntake(
   if (!email && !phone) return log({ action: "error", detail: "no email or phone in payload" });
   const writePd = source.config.write_pipedrive !== false;
 
-  // Idempotency: this cart/submission was already processed.
+  // Idempotency: this cart/submission/ticket was already processed (or is being processed right now).
   if (externalId) {
-    const { data: seen } = await db
+    const { data: claimed, error: claimErr } = await db
       .from("intake_events")
+      .insert({ source_id: source.id, external_id: externalId, email, phone, action: "processing", detail: { ...(payload.meta ?? {}) } })
       .select("id")
-      .eq("source_id", source.id)
-      .eq("external_id", externalId)
-      .limit(1)
       .maybeSingle();
-    if (seen) return { action: "skipped", detail: "duplicate external id" };
+    if (claimErr || !claimed) return { action: "skipped", detail: "duplicate external id" };
+    claimId = claimed.id;
   }
 
   const contact = await findContact(db, email, phone);

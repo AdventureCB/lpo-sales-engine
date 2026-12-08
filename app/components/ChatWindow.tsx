@@ -477,9 +477,9 @@ export function ChatWindow({
           <div style={{ fontSize: 11.5, color: "var(--text-3)", marginBottom: 4 }}>🌙 It's {clock12(their.h, their.m)} where they are — <button onClick={() => setSchedOpen(true)} style={{ border: 0, background: "none", color: "var(--accent)", cursor: "pointer", padding: 0, font: "inherit" }}>send tomorrow morning?</button></div>
         )}
         {slashHint && <div style={{ fontSize: 12, color: "var(--warn)", marginBottom: 4 }}>{slashHint}</div>}
-        {/* Workspace pane: one row (wide). Dock / pop-out: the box gets its own full-width row, tools + send below it. */}
-        <div style={{ display: "flex", flexDirection: embedded ? "row" : "column", gap: 6, alignItems: embedded ? "flex-end" : "stretch" }}>
-          {!embedded && (
+        {/* The compose box always gets its own full-width row; tools + send sit under it (Kyle 12/8: same everywhere, any screen size). */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch" }}>
+          {(
           <textarea
             ref={composeRef}
             className="vmsel"
@@ -506,7 +506,7 @@ export function ChatWindow({
             }}
           />
           )}
-          <div style={{ display: "flex", gap: 6, alignItems: "flex-end", flex: embedded ? 1 : undefined }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
           {macros.length > 0 && (
             <select
               className="vmsel"
@@ -552,8 +552,8 @@ export function ChatWindow({
           {assets.length > 0 && (
             <button className="btn ghost" style={{ padding: "7px 7px", fontSize: 14, flexShrink: 0 }} title="Pick from the asset library (photos, spec sheets, links)" onClick={() => { setLibOpen((v) => !v); setSchedOpen(false); setEmojiOpen(false); }}>🗂</button>
           )}
-          {!embedded && <span style={{ flex: 1 }} />}
-          {embedded && (
+          <span style={{ flex: 1 }} />
+          {false && (
           <textarea
             ref={composeRef}
             className="vmsel"
