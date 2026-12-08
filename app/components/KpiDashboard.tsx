@@ -117,8 +117,10 @@ export function KpiDashboard() {
                   <div className="kpi-tile" style={{ ["--kpi" as any]: COLOR[r.leads.status] }}>
                     <div className="kpi-title">Lead handling <span>{LABEL[r.leads.status]}</span></div>
                     <div className="kpi-big">{pct(r.leads.attemptRate)} <small>attempted</small> · {pct(r.leads.contactRate)} <small>contacted</small></div>
-                    <div className="kpi-sub">
-                      {r.leads.leads} of the team's {r.leads.teamLeads} leads this month = <b>{r.leads.share == null ? "—" : Math.round(r.leads.share * 100) + "% share"}</b> · goals {cfg!.attempt_target}% / {cfg!.contact_target}%
+                    <div className="kpi-sub">goals {cfg!.attempt_target}% attempted / {cfg!.contact_target}% contacted · {r.leads.leads} of the team's {r.leads.teamLeads} leads</div>
+                    <div className="kpi-share" title="Share of the month's leads routed to this rep">
+                      <span className="kpi-share-n">{r.leads.share == null ? "—" : `${Math.round(r.leads.share * 100)}%`}</span>
+                      <span className="kpi-share-l">of this month's leads</span>
                     </div>
                   </div>
                   {/* 4. Reviews */}
