@@ -95,7 +95,9 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   // Camper share of revenue + non-camper revenue, by month (RPC returns per-month camper/deposit/other net).
   const split = ((lines ?? []) as any[]).map((r) => ({ m: String(r.m), camper: Number(r.camper_net ?? 0) + Number(r.deposit_net ?? 0), other: Number(r.other_net ?? 0), total: Number(r.total_net ?? 0) })).filter((r) => r.total > 0 && r.m < month);
   const camperShareMonths = split.map((r) => ({ m: r.m, share: r.camper / r.total }));
-  const camperShare = split.length ? sum(split.map((r) => r.camper)) / sum(split.map((r) => r.total)) : 0.56;
+  // Median of the monthly shares: a product launch month (Oct 2026 heater → 69%) can't drag the plan.
+  const sharesSorted = camperShareMonths.map((x) => x.share).sort((a, b) => a - b);
+  const camperShare = sharesSorted.length ? sharesSorted[Math.floor(sharesSorted.length / 2)] : 0.93;
   const nonCamper = split.map((r) => r.other);
   const nonCamperMonthlyCents = Math.round(mean(nonCamper)), nonCamperSdCents = Math.round(sd(nonCamper));
 
