@@ -40,6 +40,17 @@ export interface Inferred {
 }
 export interface Actuals { month: string; asOf: string; daysInMonth: number; dayOfMonth: number; revenueMtdCents: number; camperRevenueMtdCents: number; unitsMtd: number; repUnitsMtd: Record<string, number>; nonRepUnitsMtd: number; leadsMtd: number; spendMtdCents: number; openPipeline: { repId: string | null; ageDays: number; source: string | null }[] }
 
+/** PostgREST caps a response at 1000 rows — page through with range(). */
+async function fetchAll<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>, page = 1000, max = 50_000): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; from < max; from += page) {
+    const { data, error } = await q(from, from + page - 1);
+    if (error) throw new Error(error.message ?? String(error));
+    out.push(...(data ?? []));
+    if (!data || data.length < page) break;
+  }
+  return out;
+}
 const QUALIFYING_SQL_EXCLUDE = (ds: string | null, title: string) => !(ds ?? "").toLowerCase().includes("hot list") && !/^hot list import/i.test(title) && (ds ?? "") !== "Existing customer";
 const monthAdd = (m: string, n: number) => { const [y, mo] = m.split("-").map(Number); return new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7); };
 const laMonth = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }).slice(0, 7);
@@ -66,11 +77,13 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   const roster = await scoreboardReps(db);
   const { data: repRows } = await db.from("reps").select("id, name, pipedrive_user_id").in("id", roster.map((r) => r.id));
 
-  const [{ data: lines }, { data: camperOrders }, { data: deals }, { data: wonAll }, cost] = await Promise.all([
+  const nowIso = new Date().toISOString();
+  const [{ data: lines }, camperOrders, deals, wonAll, cost] = await Promise.all([
     db.rpc("forecast_revenue_split", { p_from: sixAgo, p_to: startIso }),
-    db.from("shop_orders").select("customer_email, created_at, total_cents").eq("test", false).is("cancelled_at", null).gte("total_cents", 500000).gte("created_at", sixAgo).lt("created_at", startIso).limit(5000),
-    db.from("crm_deals").select("id, status, created_at, pd_add_time, sold_at, won_at, owner_pipedrive_id, title, deal_sources ( name )").gte("created_at", nineAgo).lt("created_at", startIso).limit(10000),
-    db.from("crm_deals").select("id, owner_pipedrive_id, sold_at, won_at, value_cents, contact_id, crm_contacts ( emails )").eq("status", "won").or(`sold_at.gte.${sixAgo},and(sold_at.is.null,won_at.gte.${sixAgo})`).limit(5000),
+    fetchAll<any>((f, t) => db.from("shop_orders").select("customer_email, created_at, total_cents").eq("test", false).is("cancelled_at", null).gte("total_cents", 500000).gte("created_at", sixAgo).lt("created_at", startIso).order("created_at").range(f, t)),
+    // Leads through NOW (run-rate + source mix need the current month too); cohort maths restricts itself to mature ones.
+    fetchAll<any>((f, t) => db.from("crm_deals").select("id, status, created_at, pd_add_time, sold_at, won_at, owner_pipedrive_id, title, deal_sources ( name )").gte("created_at", nineAgo).lte("created_at", nowIso).order("created_at").range(f, t)),
+    fetchAll<any>((f, t) => db.from("crm_deals").select("id, owner_pipedrive_id, sold_at, won_at, value_cents, contact_id, crm_contacts ( emails )").eq("status", "won").or(`sold_at.gte.${sixAgo},and(sold_at.is.null,won_at.gte.${sixAgo})`).order("id").range(f, t)),
     computeLeadCost(db, 30).catch(() => null),
   ]);
 
@@ -83,7 +96,7 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
 
   // Average camper sale: a customer's qualifying orders in a month = one sale.
   const byCust = new Map<string, { m: string; total: number }>();
-  for (const o of camperOrders ?? []) { const k = `${(o.customer_email ?? "").toLowerCase()}|${laMonth(o.created_at)}`; const cur = byCust.get(k) ?? { m: laMonth(o.created_at), total: 0 }; cur.total += Number(o.total_cents); byCust.set(k, cur); }
+  for (const o of camperOrders) { const k = `${(o.customer_email ?? "").toLowerCase()}|${laMonth(o.created_at)}`; const cur = byCust.get(k) ?? { m: laMonth(o.created_at), total: 0 }; cur.total += Number(o.total_cents); byCust.set(k, cur); }
   const salesByMonth = new Map<string, number[]>();
   for (const s of byCust.values()) (salesByMonth.get(s.m) ?? salesByMonth.set(s.m, []).get(s.m)!).push(s.total);
   const avgPriceMonths = [...salesByMonth.entries()].sort().map(([m, xs]) => ({ m, avg: Math.round(mean(xs)), n: xs.length }));
@@ -93,15 +106,17 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
 
   // Non-rep camper sales: Shopify sales whose customer has no won deal with a rep owner.
   const wonEmails = new Set<string>();
-  for (const d of (wonAll ?? []) as any[]) for (const e of (d.crm_contacts?.emails ?? []) as any[]) if (e?.value) wonEmails.add(String(e.value).toLowerCase());
+  for (const d of wonAll as any[]) for (const e of (d.crm_contacts?.emails ?? []) as any[]) if (e?.value) wonEmails.add(String(e.value).toLowerCase());
   const nonRepByMonth = new Map<string, { sales: number; nonRep: number }>();
   for (const [k] of byCust) { const [em, m] = k.split("|"); const cur = nonRepByMonth.get(m) ?? { sales: 0, nonRep: 0 }; cur.sales++; if (!wonEmails.has(em)) cur.nonRep++; nonRepByMonth.set(m, cur); }
   const nonRepMonths = [...nonRepByMonth.entries()].sort().map(([m, v]) => ({ m, ...v }));
-  const nonRepShare = nonRepMonths.length ? sum(nonRepMonths.map((x) => x.nonRep)) / Math.max(1, sum(nonRepMonths.map((x) => x.sales))) : 0.1;
-  const nonRepUnitsMonthly = mean(nonRepMonths.map((x) => x.nonRep));
+  // Recent three months carry the forecast (the CRM caught far more sales from September on).
+  const nonRepRecent = nonRepMonths.slice(-3);
+  const nonRepShare = nonRepRecent.length ? sum(nonRepRecent.map((x) => x.nonRep)) / Math.max(1, sum(nonRepRecent.map((x) => x.sales))) : 0.1;
+  const nonRepUnitsMonthly = mean(nonRepRecent.map((x) => x.nonRep));
 
   // Conversion + lag from mature cohorts (created ≥ 90 days before month start).
-  const qual = ((deals ?? []) as any[]).filter((d) => QUALIFYING_SQL_EXCLUDE(d.deal_sources?.name ?? null, d.title ?? "")).map((d) => ({ ...d, created: d.pd_add_time ?? d.created_at, sold: d.sold_at ?? d.won_at }));
+  const qual = (deals as any[]).filter((d) => QUALIFYING_SQL_EXCLUDE(d.deal_sources?.name ?? null, d.title ?? "")).map((d) => ({ ...d, created: d.pd_add_time ?? d.created_at, sold: d.sold_at ?? d.won_at }));
   const matureCut = Date.parse(startIso) - 90 * 86_400_000;
   const mature = qual.filter((d) => Date.parse(d.created) < matureCut);
   const matureWins = mature.filter((d) => d.status === "won" && d.sold);
@@ -116,13 +131,13 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   const lagShares = matureWins.length ? offsets.map((n) => n / matureWins.length) : [0.5, 0.29, 0.1, 0.11];
   const lagDays = [3, 7, 14, 21, 30, 45, 60, 90, 120, 180].map((d) => ({ d, f: matureWins.length ? lagDaysRaw.filter((x) => x <= d).length / matureWins.length : Math.min(1, d / 60) }));
   // Source mix (last 6 months of qualifying leads) with per-source conversion from mature leads.
-  const recentQual = qual.filter((d) => Date.parse(d.created) >= Date.parse(sixAgo));
+  const recentQual = qual.filter((d) => Date.parse(d.created) >= Date.parse(sixAgo) && Date.parse(d.created) < Date.parse(startIso));
   const bySrc = new Map<string, { leads: number; matureLeads: number; won: number }>();
   for (const d of recentQual) { const s = d.deal_sources?.name ?? "(none)"; const c = bySrc.get(s) ?? { leads: 0, matureLeads: 0, won: 0 }; c.leads++; if (Date.parse(d.created) < matureCut) { c.matureLeads++; if (d.status === "won") c.won++; } bySrc.set(s, c); }
   const sourceMix = [...bySrc.entries()].map(([source, c]) => ({ source, leads: c.leads, won: c.won, p: c.matureLeads ? c.won / c.matureLeads : conversion, share: recentQual.length ? c.leads / recentQual.length : 0 })).sort((a, b) => b.leads - a.leads);
   // Per rep: conversion on their mature leads, capacity from months with sales.
   const unitsByRepMonth = new Map<string, Map<string, number>>();
-  for (const d of (wonAll ?? []) as any[]) { const pd = String(d.owner_pipedrive_id ?? ""); const m = laMonth(d.sold_at ?? d.won_at); if (m >= month) continue; const mm = unitsByRepMonth.get(pd) ?? new Map(); mm.set(m, (mm.get(m) ?? 0) + 1); unitsByRepMonth.set(pd, mm); }
+  for (const d of wonAll as any[]) { const pd = String(d.owner_pipedrive_id ?? ""); const m = laMonth(d.sold_at ?? d.won_at); if (m >= month) continue; const mm = unitsByRepMonth.get(pd) ?? new Map(); mm.set(m, (mm.get(m) ?? 0) + 1); unitsByRepMonth.set(pd, mm); }
   const reps = (repRows ?? []).map((r) => {
     const pd = r.pipedrive_user_id;
     const mine = mature.filter((d) => d.owner_pipedrive_id === pd);
@@ -131,12 +146,16 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
     const myRecent = recentQual.filter((d) => d.owner_pipedrive_id === pd);
     return { repId: r.id, name: r.name, pd, leads: mine.length, won, p: mine.length >= 40 ? won / mine.length : conversion, maxUnitsMonth: months.length ? Math.max(...months) : 0, avgUnitsMonth: months.length ? mean(months) : 0, leadsPerMonth: myRecent.length / 6 };
   });
-  const leadsPerDay = recentQual.filter((d) => Date.parse(d.created) >= Date.parse(startIso) - 30 * 86_400_000).length / 30;
+  const nowMs = Date.now();
+  const last30 = qual.filter((d) => Date.parse(d.created) >= nowMs - 30 * 86_400_000 && Date.parse(d.created) <= nowMs).length;
+  const leadsPerDay = last30 / 30;
   const channels = (cost?.channels ?? []).map((c) => ({ channel: c.channel, cplCents: c.cplCents, spendCents: c.spendCents, leads: c.leads }));
+  // Blended CPL on QUALIFYING leads (hot list imports and existing customers aren't bought leads).
+  const blendedCents = cost && last30 > 0 ? Math.round(cost.totals.spendCents / last30) : cost?.totals.blendedCacCents ?? null;
   return {
     camperShare, camperShareMonths, avgPriceCents, avgPriceMonths, nonRepShare, nonRepMonths, conversion, matureLeads: mature.length, matureWins: matureWins.length,
     lagShares, lagDays, sourceMix, reps, nonCamperMonthlyCents, nonCamperSdCents, nonRepUnitsMonthly, leadsPerDay,
-    cpl: { blendedCents: cost?.totals.blendedCacCents ?? null, channels, spend30Cents: cost?.totals.spendCents ?? 0, newDeals30: cost?.totals.newDeals ?? 0 },
+    cpl: { blendedCents, channels, spend30Cents: cost?.totals.spendCents ?? 0, newDeals30: last30 },
     ...({ priceSdLog } as any),
   };
 }
@@ -157,7 +176,7 @@ export async function loadActuals(db: SupabaseClient, month: string): Promise<Ac
     db.from("crm_deals").select("owner_pipedrive_id, sold_at, won_at").eq("status", "won").or(`and(sold_at.gte.${startIso},sold_at.lt.${endIso}),and(sold_at.is.null,won_at.gte.${startIso},won_at.lt.${endIso})`).limit(2000),
     db.from("crm_deals").select("id, title, created_at, pd_add_time, deal_sources ( name )").gte("created_at", startIso).lt("created_at", endIso).limit(5000),
     db.from("ad_spend").select("spend_cents").gte("day", `${month}-01`).lt("day", `${monthAdd(month, 1)}-01`),
-    db.from("crm_deals").select("id, title, created_at, pd_add_time, owner_pipedrive_id, deal_sources ( name )").eq("status", "open").gte("created_at", monthBounds(monthAdd(month, -4)).startIso).lt("created_at", endIso).limit(10000),
+    fetchAll<any>((f, t) => db.from("crm_deals").select("id, title, created_at, pd_add_time, owner_pipedrive_id, deal_sources ( name )").eq("status", "open").gte("created_at", monthBounds(monthAdd(month, -4)).startIso).lt("created_at", endIso).order("created_at").range(f, t)).then((data) => ({ data })),
   ]);
   const r0 = ((rev ?? []) as any[])[0] ?? {};
   const camperRev = Number(r0.camper_net ?? 0) + Number(r0.deposit_net ?? 0);
