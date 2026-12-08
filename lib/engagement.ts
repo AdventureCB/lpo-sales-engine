@@ -280,7 +280,19 @@ export async function computeEngagement(db: SupabaseClient, dateStr: string): Pr
     const times = segs.filter((x) => x.e > x.s);
     const first = times.length ? Math.min(...times.map((x) => x.s)) : null;
     const last = times.length ? Math.max(...times.map((x) => x.e)) : null;
-    const spanS = first != null && last != null ? (last - first) / 1000 : 0;
+    // Observed day = the rep's WORK SESSIONS, not first→last: a gap longer than
+    // session_gap_min (default 90) between any evidence ends a session (lunch
+    // out, split shift, an evening text check), so that gap is neither idle nor
+    // observed. Gaps shorter than that are idle inside the session.
+    const sessionGapMs = Number((cfgRow?.config as any)?.session_gap_min ?? 90) * 60_000;
+    const covered = unionSpans(times.map((x) => ({ s: x.s, e: x.e })));
+    let spanS = 0;
+    for (let i = 0, start = -1, end = -1; i <= covered.length; i++) {
+      const c = covered[i];
+      if (c && start >= 0 && c.s - end <= sessionGapMs) { end = c.e; continue; }
+      if (start >= 0) spanS += (end - start) / 1000;
+      if (c) { start = c.s; end = c.e; }
+    }
     // Productive share of the observed day.
     const salesSurfaceS = Object.entries(surfaces).filter(([k]) => isProductiveSurface(k, productivePrefixes)).reduce((a, [, v]) => a + v, 0);
     const nonSalesS = Object.entries(surfaces).filter(([k]) => !isProductiveSurface(k, productivePrefixes)).reduce((a, [, v]) => a + v, 0);
