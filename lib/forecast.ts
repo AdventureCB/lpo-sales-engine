@@ -32,7 +32,7 @@ export interface Inferred {
   lagShares: number[]; // sales by month offset 0,1,2,3+
   lagDays: { d: number; f: number }[]; // cumulative share of eventual sales by days since lead
   sourceMix: { source: string; leads: number; won: number; p: number; share: number }[];
-  reps: { repId: string; name: string; pd: number | null; leads: number; won: number; p: number; maxUnitsMonth: number; avgUnitsMonth: number; leadsPerMonth: number }[];
+  reps: { repId: string; name: string; pd: number | null; leads: number; won: number; p: number; maxUnitsMonth: number; avgUnitsMonth: number; leadsPerMonth: number; routingShare: number | null }[];
   nonCamperMonthlyCents: number; nonCamperSdCents: number;
   nonRepUnitsMonthly: number;
   leadsPerDay: number; // last 30 days, qualifying sources
@@ -75,7 +75,12 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   const { startIso } = monthBounds(month);
   const sixAgo = monthBounds(monthAdd(month, -6)).startIso, threeAgo = monthBounds(monthAdd(month, -3)).startIso, nineAgo = monthBounds(monthAdd(month, -9)).startIso;
   const roster = await scoreboardReps(db);
-  const { data: repRows } = await db.from("reps").select("id, name, pipedrive_user_id").in("id", roster.map((r) => r.id));
+  const [{ data: repRows }, { data: rw }] = await Promise.all([
+    db.from("reps").select("id, name, pipedrive_user_id").in("id", roster.map((r) => r.id)),
+    db.from("routing_weights").select("pipedrive_user_id, share, computed_on").order("computed_on", { ascending: false }).limit(50),
+  ]);
+  const latestRw = rw?.[0]?.computed_on;
+  const routingShare = new Map((rw ?? []).filter((w) => w.computed_on === latestRw).map((w) => [Number(w.pipedrive_user_id), Number(w.share)]));
 
   const nowIso = new Date().toISOString();
   const [{ data: lines }, camperOrders, deals, wonAll, cost] = await Promise.all([
@@ -144,7 +149,7 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
     const won = mine.filter((d) => d.status === "won").length;
     const months = [...(unitsByRepMonth.get(String(pd)) ?? new Map()).values()] as number[];
     const myRecent = recentQual.filter((d) => d.owner_pipedrive_id === pd);
-    return { repId: r.id, name: r.name, pd, leads: mine.length, won, p: mine.length >= 40 ? won / mine.length : conversion, maxUnitsMonth: months.length ? Math.max(...months) : 0, avgUnitsMonth: months.length ? mean(months) : 0, leadsPerMonth: myRecent.length / 6 };
+    return { repId: r.id, name: r.name, pd, leads: mine.length, won, p: mine.length >= 40 ? won / mine.length : conversion, maxUnitsMonth: months.length ? Math.max(...months) : 0, avgUnitsMonth: months.length ? mean(months) : 0, leadsPerMonth: myRecent.length / 6, routingShare: routingShare.get(Number(pd)) ?? null };
   });
   const nowMs = Date.now();
   const last30 = qual.filter((d) => Date.parse(d.created) >= nowMs - 30 * 86_400_000 && Date.parse(d.created) <= nowMs).length;
@@ -256,11 +261,15 @@ export function forecastMonth(g: Goals, inf: Inferred, act: Actuals, plan: Retur
   const active = inf.reps.filter((r) => !sc.removeRepIds.includes(r.repId));
   const teamP = inf.conversion;
   const teamCap = mean(inf.reps.map((r) => r.maxUnitsMonth).filter((x) => x > 0)) || 10;
+  const nAll = Math.max(1, active.length + sc.addReps);
   const roster = [
-    ...active.map((r) => ({ repId: r.repId as string | null, name: r.name, p: r.p, cap: Math.max(r.maxUnitsMonth, r.avgUnitsMonth * 1.3, 3) })),
-    ...Array.from({ length: sc.addReps }, (_, i) => ({ repId: null as string | null, name: `New rep ${i + 1}`, p: teamP * 0.7, cap: teamCap * 0.6 })), // a new hire ramps: 70% conversion, 60% capacity
+    ...active.map((r) => ({ repId: r.repId as string | null, name: r.name, p: r.p, cap: Math.max(r.maxUnitsMonth, r.avgUnitsMonth * 1.3, 3), w: r.routingShare ?? 1 / nAll })),
+    ...Array.from({ length: sc.addReps }, (_, i) => ({ repId: null as string | null, name: `New rep ${i + 1}`, p: teamP * 0.7, cap: teamCap * 0.6, w: 1 / nAll })), // a new hire ramps: 70% conversion, 60% capacity, an equal slice of leads
   ];
   const n = Math.max(1, roster.length);
+  // Lead split follows the routing shares (weighted round-robin), renormalized over whoever is on the team in this scenario.
+  const wTot = sum(roster.map((r) => r.w)) || 1;
+  const shareOf = (r: { w: number }) => r.w / wTot;
   const leadsPerDay = sc.leadsPerDayOverride ?? inf.leadsPerDay;
   const leadsExpected = leadsPerDay * remaining;
   const repP = (repId: string | null) => roster.find((r) => r.repId === repId)?.p ?? teamP;
@@ -271,10 +280,10 @@ export function forecastMonth(g: Goals, inf: Inferred, act: Actuals, plan: Retur
     const mtd = r.repId ? act.repUnitsMtd[r.repId] ?? 0 : 0;
     const capRemaining = Math.max(0, r.cap * frac - Math.max(0, mtd - r.cap * (1 - frac)));
     const fromPipe = r.repId ? pipe.byRep[r.repId] ?? 0 : 0;
-    const fromNew = (leadsExpected / n) * r.p * shareNew;
-    const removedPipeShare = sc.removeRepIds.length ? sum(sc.removeRepIds.map((id) => pipe.byRep[id] ?? 0)) / n : 0;
+    const fromNew = leadsExpected * shareOf(r) * r.p * shareNew;
+    const removedPipeShare = sc.removeRepIds.length ? sum(sc.removeRepIds.map((id) => pipe.byRep[id] ?? 0)) * shareOf(r) : 0;
     const expected = Math.min(capRemaining, fromPipe + fromNew + removedPipeShare);
-    return { repId: r.repId, name: r.name, p: r.p, expectedUnits: expected, capacityRemaining: capRemaining, leadsShare: 1 / n, rawExpected: fromPipe + fromNew + removedPipeShare };
+    return { repId: r.repId, name: r.name, p: r.p, expectedUnits: expected, capacityRemaining: capRemaining, leadsShare: shareOf(r), rawExpected: fromPipe + fromNew + removedPipeShare };
   });
   const expectedRepUnits = sum(perRep.map((r) => r.expectedUnits));
   const capacityUnits = sum(perRep.map((r) => r.capacityRemaining));
@@ -302,12 +311,12 @@ export function forecastMonth(g: Goals, inf: Inferred, act: Actuals, plan: Retur
   // Leads needed: what the new-lead term must supply for the rep unit target this month.
   const repTarget = plan.repUnitsGoal;
   const repMtd = sum(Object.values(act.repUnitsMtd));
-  const avgP = sum(roster.map((r) => r.p)) / n;
+  const avgP = sum(roster.map((r) => r.p * shareOf(r))); // lead-weighted team conversion
   const gap = repTarget == null ? null : Math.max(0, repTarget - repMtd - pipe.total);
   const leadsNeeded = gap == null ? null : avgP * shareNew > 0 ? gap / (avgP * shareNew) : null;
   return {
     label: sc.label ?? "Current team", sims, pGoal, pMin, revenueP10: q(revs, 0.1), revenueP50: q(revs, 0.5), revenueP90: q(revs, 0.9), unitsP50: q(units, 0.5),
-    expectedRepUnits, expectedNonRepUnits, expectedPipelineUnits: pipe.total, expectedNewLeadUnits: sum(perRep.map((r) => (leadsExpected / n) * r.p * shareNew)), leadsExpected, leadsNeeded, capacityUnits, capacityBound, repCount: n,
+    expectedRepUnits, expectedNonRepUnits, expectedPipelineUnits: pipe.total, expectedNewLeadUnits: sum(perRep.map((r) => leadsExpected * r.leadsShare * r.p * shareNew)), leadsExpected, leadsNeeded, capacityUnits, capacityBound, repCount: n,
     perRep: perRep.map(({ rawExpected: _r, ...rest }) => rest),
   };
 }
