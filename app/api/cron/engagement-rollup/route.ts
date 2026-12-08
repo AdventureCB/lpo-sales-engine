@@ -24,7 +24,9 @@ export async function GET(req: Request) {
     for (let d = q.get("from")!; d <= q.get("to")! && days.length < 40; d = shift(d, 1)) days.push(d);
   } else if (q.get("today")) days = [today];
   else days = [shift(today, -1), today];
-  const deadline = Date.now() + 105_000;
+  // A day's compute can take ~15–20s; stop starting new days at 80s so the
+  // response always lands inside the 120s function limit.
+  const deadline = Date.now() + 80_000;
   const done: Record<string, number> = {};
   for (const d of days) {
     if (Date.now() > deadline) break;
