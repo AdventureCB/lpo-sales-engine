@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRoster } from "./useRoster";
+import { newOutboundCall } from "./phoneClient";
+import { openChat } from "./chatDockStore";
 
 interface CallEntry {
   id: string;
@@ -167,6 +169,27 @@ export function CallLogView({ isAdmin = false }: { isAdmin?: boolean }) {
                   {c.missed && !c.vm ? "missed" : fmtDur(c.durationS)}
                 </span>
                 <span style={{ color: "var(--text-3)", fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 8 }}>
+                  {/* Click-to-call / text the number straight from the log (rep ask 12/8) — no manual dial needed for a missed call from a new number. */}
+                  {c.peer && (
+                    <>
+                      <button
+                        className="btn ghost"
+                        style={{ padding: "3px 8px", fontSize: 13, flexShrink: 0 }}
+                        title={`Call ${c.peer} on the softphone`}
+                        onClick={(e) => { e.stopPropagation(); void newOutboundCall(c.peer!).catch(() => {}); }}
+                      >
+                        📞
+                      </button>
+                      <button
+                        className="btn ghost"
+                        style={{ padding: "3px 8px", fontSize: 13, flexShrink: 0 }}
+                        title={`Text ${c.peer}`}
+                        onClick={(e) => { e.stopPropagation(); openChat({ phone: c.peer!, name: c.contactName ?? null, dealId: c.crmDealId ?? null }); }}
+                      >
+                        💬
+                      </button>
+                    </>
+                  )}
                   {c.crmDealId && (
                     <button
                       onClick={(e) => {
