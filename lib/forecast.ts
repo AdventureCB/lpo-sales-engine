@@ -179,8 +179,9 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   const sourceMix = [...bySrc.entries()].map(([source, c]) => ({
     source, leads: c.leads, won: c.won, share: recentQual.length ? c.leads / recentQual.length : 0,
     avgAgeDays: Math.round(c.ageSum / Math.max(1, c.leads)), maturity: c.matSum / Math.max(1, c.leads),
-    // Rate only once the source has ≥ 25 "mature-equivalent" leads; otherwise it is too new to say.
-    p: c.matSum >= 25 ? Math.min(1, c.projWins / c.leads) : null,
+    // Rate only once the source has ≥ 25 "mature-equivalent" leads AND its leads are on average ≥ 70% through the
+    // buying curve (~4 weeks); otherwise it is too new to say and the chip shows the raw count instead.
+    p: c.matSum >= 25 && c.matSum / Math.max(1, c.leads) >= 0.7 ? Math.min(1, c.projWins / c.leads) : null,
   })).sort((a, b) => b.leads - a.leads);
   // Per rep: conversion on their mature leads, capacity from months with sales.
   const unitsByRepMonth = new Map<string, Map<string, number>>();
