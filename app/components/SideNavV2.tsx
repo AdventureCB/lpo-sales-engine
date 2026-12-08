@@ -24,7 +24,8 @@ interface Group { key: string; title: string; items: Item[]; adminOnly?: boolean
 const GROUPS: Group[] = [
   { key: "dashboard", title: "Dashboard", items: [
     { label: "Scoreboard", href: "/scoreboard", icon: "trophy" },
-    { label: "Rep KPIs", href: "/kpi", icon: "trend", kpi: true }, // admins always; reps once kpi.rep_visible (shown as "My KPIs")
+    { label: "Rep KPIs", href: "/kpi", icon: "trend", kpi: true },
+    { label: "Goals & Forecast", href: "/goals", icon: "compass", adminOnly: true }, // admins always; reps once kpi.rep_visible (shown as "My KPIs")
   ] },
   { key: "today", title: "Today", items: [
     { label: "Dialer", href: "/dialer", icon: "phone" },

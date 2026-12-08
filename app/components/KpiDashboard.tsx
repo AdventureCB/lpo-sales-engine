@@ -35,6 +35,8 @@ export function KpiDashboard({ isAdmin = true }: { isAdmin?: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editGoals, setEditGoals] = useState<Record<string, { units: string; revenue: string }>>({});
+  const [company, setCompany] = useState<any>(null);
+  useEffect(() => { if (!isAdmin) return; setCompany(null); fetch(`/api/admin/goals?month=${month}&summary=1`).then((r) => (r.ok ? r.json() : null)).then(setCompany).catch(() => {}); }, [month, isAdmin]);
 
   const load = useCallback(() => {
     setErr(null);
@@ -78,6 +80,9 @@ export function KpiDashboard({ isAdmin = true }: { isAdmin?: boolean }) {
       {err && <p className="viewsub" style={{ color: "var(--crit)" }}>{err}</p>}
       {!data && !err && <p className="viewsub">Computing…</p>}
 
+      {data && isAdmin && (
+        <CompanyStrip c={company} month={month} />
+      )}
       {data && (
         <>
           {isAdmin && <div className="viewsub" style={{ marginBottom: 10 }}>Team: {data.team.units} units · {usd(data.team.revenueCents)} · {data.team.leads} leads ({data.team.leads ? Math.round((100 * data.team.attempted) / data.team.leads) : 0}% attempted, {data.team.leads ? Math.round((100 * data.team.contacted) / data.team.leads) : 0}% contacted)</div>}
@@ -173,4 +178,33 @@ function Dots({ r }: { r: Rep }) {
     ["Reviews", r.reviews.status, r.reviews.avg == null ? "—" : r.reviews.avg.toFixed(2)],
   ];
   return <span style={{ display: "inline-flex", gap: 4 }}>{items.map(([k, s, v]) => <span key={k} title={`${k}: ${v}`} style={{ width: 10, height: 10, borderRadius: "50%", background: COLOR[s], display: "inline-block" }} />)}</span>;
+}
+
+
+/** How the company is tracking this month against the Goals & Forecast plan (admin). */
+function CompanyStrip({ c, month }: { c: any; month: string }) {
+  const usd = (v: number | null | undefined, k = false) => (v == null ? "—" : k ? `$${Math.round(v / 100_000)}k` : `$${Math.round(v / 100).toLocaleString()}`);
+  const p = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)}%`);
+  const prob = (v: number | null) => (v == null ? "var(--text-3)" : v >= 0.7 ? "var(--good)" : v >= 0.4 ? "var(--warn)" : "var(--crit)");
+  if (!c) return <div className="card" style={{ padding: "10px 14px", marginBottom: 14, fontSize: 13, color: "var(--text-3)" }}>Company plan… <Link href="/goals" style={{ color: "var(--accent)" }}>Goals & Forecast</Link></div>;
+  if (c.error || !c.goals) return null;
+  const noGoal = c.goals.revenueGoalCents == null;
+  const F = c.forecast, L = c.leads, S = c.spend, A = c.actuals, P = c.plan;
+  const tile = (k: string, v: React.ReactNode, s: React.ReactNode, color?: string) => <div className="kpi-tile" style={{ ["--kpi" as any]: color ?? "var(--border-soft)" }}><div className="kpi-title">{k}</div><div className="kpi-big" style={{ fontSize: 18 }}>{v}</div><div className="kpi-sub">{s}</div></div>;
+  return (
+    <div className="card kpi-card" style={{ borderLeft: `4px solid ${noGoal ? "var(--text-3)" : prob(F?.pGoal)}` }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
+        <b style={{ fontSize: 17 }}>Company · {new Date(`${month}-01T12:00:00Z`).toLocaleDateString([], { month: "long", timeZone: "UTC" })}</b>
+        <span style={{ fontSize: 13, color: "var(--text-3)" }}>{noGoal ? "No revenue goal set for this month" : `goal ${usd(c.goals.revenueGoalCents, true)} · minimum ${usd(c.goals.revenueMinCents, true)}`}</span>
+        <Link href="/goals" style={{ marginLeft: "auto", fontSize: 12.5, color: "var(--accent)", fontWeight: 600 }}>Goals & Forecast →</Link>
+      </div>
+      <div className="kpi-grid">
+        {tile("Revenue", <>{usd(A?.revenueMtdCents)} <small>{p(c.pace?.revenuePctOfGoal)} of goal</small></>, <>day {A?.dayOfMonth}/{A?.daysInMonth} · forecast P50 {usd(F?.revenueP50, true)}</>, noGoal ? undefined : (c.pace?.revenueExpectedPct ?? 0) >= 1 ? "var(--good)" : (c.pace?.revenueExpectedPct ?? 0) >= 0.85 ? "var(--warn)" : "var(--crit)")}
+        {tile("P(goal)", <span style={{ color: prob(F?.pGoal) }}>{p(F?.pGoal)}</span>, <>P(minimum) {p(F?.pMin)} · {F?.repCount} reps</>, prob(F?.pGoal))}
+        {tile("Units", <>{A?.unitsMtd} <small>of {P?.goalUnits == null ? "—" : Math.round(P.goalUnits)}</small></>, <>reps {Object.values(A?.repUnitsMtd ?? {}).reduce((a: number, b: any) => a + Number(b), 0)} of {P?.repUnitsGoal == null ? "—" : Math.round(P.repUnitsGoal)} · forecast {F?.unitsP50}</>, P?.goalUnits ? (A.unitsMtd / P.goalUnits >= c.pace.monthFraction ? "var(--good)" : "var(--warn)") : undefined)}
+        {tile("Leads", <>{L?.mtd} <small>need {L?.neededRestOfMonth == null ? "—" : Math.round(L.neededRestOfMonth)} more</small></>, <>expect {Math.round(L?.expectedRestOfMonth ?? 0)} at {(L?.perDay ?? 0).toFixed(1)}/day · pipeline → {(L?.pipelineUnitsExpected ?? 0).toFixed(1)} units</>, L?.supportsGoal == null ? undefined : L.supportsGoal ? "var(--good)" : "var(--crit)")}
+        {tile("Spend", <>{usd(S?.mtdCents)} <small>need {usd(S?.requiredRestOfMonthCents)} more</small></>, <>{usd(S?.cplBlendedCents)} per lead (30d blended)</>, S?.requiredRestOfMonthCents == null ? undefined : (S.onCurrentPaceCents ?? 0) >= S.requiredRestOfMonthCents ? "var(--good)" : "var(--warn)")}
+      </div>
+    </div>
+  );
 }
