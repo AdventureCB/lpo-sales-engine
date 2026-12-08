@@ -57,7 +57,24 @@ export function GoalsView() {
   };
   const runCustom = async () => { const r = await post({ scenario: { addReps: custom.addReps, removeRepIds: custom.removeRepIds, leadsPerDayOverride: data ? data.inferred.leadsPerDay * (custom.leadsPct / 100) : null, label: "Custom" } }); if (r?.scenarios?.length) setCustomResult(r.scenarios[r.scenarios.length - 1]); else if (r?.forecast) setCustomResult(r.forecast); };
 
-  const g = data?.goals, inf = data?.inferred, plan = data?.plan, act = data?.actuals, L = data?.leads, S = data?.spend, F = data?.forecast;
+  const g = data?.goals, inf = data?.inferred, act = data?.actuals, L = data?.leads, S = data?.spend, F = data?.forecast;
+  // Live plan: whatever is typed (or saved, or inferred) → whole units, same maths as lib/forecast buildPlan.
+  const plan = (() => {
+    if (!data || !g || !inf) return data?.plan;
+    const dollars = (s: string | undefined, fallback: number | null) => (s === undefined ? fallback : s.trim() === "" ? null : Math.round(Number(s.replace(/[^0-9.]/g, "")) * 100));
+    const pctv = (s: string | undefined, fallback: number) => (s === undefined ? fallback : s.trim() === "" ? 0 : Number(s.replace(/[^0-9.]/g, "")) / 100);
+    const goal = dollars(form.goal, g.revenueGoalCents), min = dollars(form.min, g.revenueMinCents);
+    const share = form.share === undefined ? (g.camperShare ?? inf.camperShare) : form.share.trim() === "" ? inf.camperShare : Number(form.share) / 100;
+    const price = dollars(form.price, g.avgPriceCents) ?? inf.avgPriceCents;
+    const dec = pctv(form.decentral, g.decentralizedPct), nt = pctv(form.notouch, g.noTouchPct);
+    const units = (rev: number | null) => (rev == null || !price ? null : Math.ceil((rev * share) / price));
+    const goalUnits = units(goal), minUnits = units(min);
+    const decentralizedUnits = goalUnits == null ? null : Math.round(goalUnits * dec);
+    const noTouchUnits = goalUnits == null ? null : Math.round(goalUnits * nt);
+    const repUnitsGoal = goalUnits == null ? null : Math.max(0, goalUnits - (decentralizedUnits ?? 0) - (noTouchUnits ?? 0));
+    const repUnitsMin = minUnits == null ? null : Math.max(0, minUnits - Math.round(minUnits * dec) - Math.round(minUnits * nt));
+    return { camperShare: share, price, camperRevenueGoal: goal == null ? null : goal * share, otherRevenueGoal: goal == null ? null : goal * (1 - share), goalUnits, minUnits, decentralizedUnits, noTouchUnits, repUnitsGoal, repUnitsMin };
+  })();
   const field = (key: string, current: string) => ({ value: form[key] ?? current, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [key]: e.target.value })) });
   const dirty = Object.keys(form).length > 0 || (data ? JSON.stringify(Object.fromEntries(Object.entries(repUnits).map(([k, v]) => [k, Number(v) || 0]))) !== JSON.stringify(Object.fromEntries(Object.entries(data.goals.repUnits).map(([k, v]) => [k, Number(v) || 0]))) : false);
   const assignedUnits = Object.values(repUnits).reduce((a, v) => a + (Number(v) || 0), 0);
@@ -82,7 +99,7 @@ export function GoalsView() {
             <div className="goal-stat"><div className="goal-k">Revenue MTD</div><div className="goal-v">{usd(act.revenueMtdCents)}</div><div className="goal-s">{pct(data.pace.revenuePctOfGoal)} of goal · day {act.dayOfMonth}/{act.daysInMonth} ({pct(data.pace.monthFraction)} of month)</div></div>
             <div className="goal-stat"><div className="goal-k">Forecast (P50)</div><div className="goal-v">{usd(F.revenueP50)}</div><div className="goal-s">P10 {usd(F.revenueP10, true)} · P90 {usd(F.revenueP90, true)}</div></div>
             <div className="goal-stat"><div className="goal-k">P(goal)</div><div className="goal-v" style={{ color: probColor(F.pGoal) }}>{pct(F.pGoal)}</div><div className="goal-s">P(minimum) <b style={{ color: probColor(F.pMin) }}>{pct(F.pMin)}</b></div></div>
-            <div className="goal-stat"><div className="goal-k">Units MTD</div><div className="goal-v">{act.unitsMtd}</div><div className="goal-s">target {n1(plan.goalUnits, 0)} · forecast {F.unitsP50}</div></div>
+            <div className="goal-stat"><div className="goal-k">Units MTD</div><div className="goal-v">{act.unitsMtd}</div><div className="goal-s">target {plan.goalUnits ?? "—"} · forecast {F.unitsP50}</div></div>
             <div className="goal-stat"><div className="goal-k">Leads</div><div className="goal-v" style={{ color: L.supportsGoal == null ? undefined : L.supportsGoal ? "var(--good)" : "var(--crit)" }}>{L.mtd}</div><div className="goal-s">need {n1(L.neededRestOfMonth, 0)} more · expect {n1(L.expectedRestOfMonth, 0)}</div></div>
             <div className="goal-stat"><div className="goal-k">Spend MTD</div><div className="goal-v">{usd(S.mtdCents)}</div><div className="goal-s">need {usd(S.requiredRestOfMonthCents)} more at {usd(S.cplBlendedCents)}/lead</div></div>
           </div>
@@ -102,15 +119,15 @@ export function GoalsView() {
             </div>
             <div className="goal-flow">
               <div><b>{usd(plan.camperRevenueGoal, true)}</b> camper revenue <small>+ {usd(plan.otherRevenueGoal, true)} accessories & other</small></div>
-              <div>÷ {usd(plan.price)} = <b>{n1(plan.goalUnits, 1)} units</b> <small>minimum {n1(plan.minUnits, 1)}</small></div>
+              <div>÷ {usd(plan.price)} = <b>{plan.goalUnits ?? "—"} units</b> <small>minimum {plan.minUnits ?? "—"} · rounded up</small></div>
             </div>
             <div className="goal-grid" style={{ marginTop: 8 }}>
-              <label className="goal-field"><span>Decentralized (ambassadors / installers) %</span><input className="vmsel" placeholder="0" {...field("decentral", String(Math.round(g.decentralizedPct * 100)))} /><em>{n1(plan.decentralizedUnits, 1)} units</em></label>
-              <label className="goal-field"><span>No sales touch % <em>history: {pct(inf.nonRepShare)} of camper sales had no rep deal</em></span><input className="vmsel" placeholder="0" {...field("notouch", String(Math.round(g.noTouchPct * 100)))} /><em>{n1(plan.noTouchUnits, 1)} units</em></label>
-              <div className="goal-field"><span>Reps must sell</span><div className="goal-big">{n1(plan.repUnitsGoal, 1)} <small>units · minimum {n1(plan.repUnitsMin, 1)}</small></div></div>
+              <label className="goal-field"><span>Decentralized (ambassadors / installers) %</span><input className="vmsel" placeholder="0" {...field("decentral", String(Math.round(g.decentralizedPct * 100)))} /><em>{plan.decentralizedUnits ?? "—"} units</em></label>
+              <label className="goal-field"><span>No sales touch % <em>history: {pct(inf.nonRepShare)} of camper sales had no rep deal</em></span><input className="vmsel" placeholder="0" {...field("notouch", String(Math.round(g.noTouchPct * 100)))} /><em>{plan.noTouchUnits ?? "—"} units</em></label>
+              <div className="goal-field"><span>Reps must sell</span><div className="goal-big">{plan.repUnitsGoal ?? "—"} <small>units · minimum {plan.repUnitsMin ?? "—"}</small></div></div>
             </div>
             <div style={{ marginTop: 10 }}>
-              <div style={{ fontSize: 12.5, color: "var(--text-3)", marginBottom: 6 }}>Assign per rep (writes each rep's unit + revenue goal on the KPI page) · assigned <b style={{ color: plan.repUnitsGoal != null && Math.abs(assignedUnits - plan.repUnitsGoal) > 1 ? "var(--warn)" : "var(--good)" }}>{assignedUnits}</b> of {n1(plan.repUnitsGoal, 0)}</div>
+              <div style={{ fontSize: 12.5, color: "var(--text-3)", marginBottom: 6 }}>Assign per rep (writes each rep's unit + revenue goal on the KPI page) · assigned <b style={{ color: plan.repUnitsGoal != null && assignedUnits !== plan.repUnitsGoal ? "var(--warn)" : "var(--good)" }}>{assignedUnits}</b> of {plan.repUnitsGoal ?? "—"}</div>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 {(inf.reps as any[]).map((r) => (
                   <label key={r.repId} className="goal-rep">

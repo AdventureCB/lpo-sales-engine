@@ -200,15 +200,17 @@ export async function loadActuals(db: SupabaseClient, month: string): Promise<Ac
 export function buildPlan(g: Goals, inf: Inferred) {
   const camperShare = g.camperShare ?? inf.camperShare;
   const price = g.avgPriceCents ?? inf.avgPriceCents;
-  const units = (rev: number | null) => (rev == null || !price ? null : (rev * camperShare) / price);
+  // Whole units: you can't sell a fraction, so targets round UP (Kyle 12/8).
+  const units = (rev: number | null) => (rev == null || !price ? null : Math.ceil((rev * camperShare) / price));
   const goalUnits = units(g.revenueGoalCents), minUnits = units(g.revenueMinCents);
-  const nonRepPct = Math.min(0.95, g.decentralizedPct + g.noTouchPct);
-  const repUnitsGoal = goalUnits == null ? null : goalUnits * (1 - nonRepPct);
-  const repUnitsMin = minUnits == null ? null : minUnits * (1 - nonRepPct);
+  const decentralizedUnits = goalUnits == null ? null : Math.round(goalUnits * g.decentralizedPct);
+  const noTouchUnits = goalUnits == null ? null : Math.round(goalUnits * g.noTouchPct);
+  const repUnitsGoal = goalUnits == null ? null : Math.max(0, goalUnits - (decentralizedUnits ?? 0) - (noTouchUnits ?? 0));
+  const repUnitsMin = minUnits == null ? null : Math.max(0, minUnits - Math.round(minUnits * g.decentralizedPct) - Math.round(minUnits * g.noTouchPct));
   const assigned = sum(Object.values(g.repUnits).map(Number));
   return {
     camperShare, price, camperRevenueGoal: g.revenueGoalCents == null ? null : g.revenueGoalCents * camperShare, otherRevenueGoal: g.revenueGoalCents == null ? null : g.revenueGoalCents * (1 - camperShare),
-    goalUnits, minUnits, decentralizedUnits: goalUnits == null ? null : goalUnits * g.decentralizedPct, noTouchUnits: goalUnits == null ? null : goalUnits * g.noTouchPct,
+    goalUnits, minUnits, decentralizedUnits, noTouchUnits,
     repUnitsGoal, repUnitsMin, assigned, unassigned: repUnitsGoal == null ? null : repUnitsGoal - assigned,
   };
 }
@@ -315,7 +317,7 @@ export function forecastMonth(g: Goals, inf: Inferred, act: Actuals, plan: Retur
   const repMtd = sum(Object.values(act.repUnitsMtd));
   const avgP = sum(roster.map((r) => r.p * shareOf(r))); // lead-weighted team conversion
   const gap = repTarget == null ? null : Math.max(0, repTarget - repMtd - pipe.total);
-  const leadsNeeded = gap == null ? null : avgP * shareNew > 0 ? gap / (avgP * shareNew) : null;
+  const leadsNeeded = gap == null ? null : avgP * shareNew > 0 ? Math.ceil(gap / (avgP * shareNew)) : null;
   return {
     label: sc.label ?? "Current team", sims, pGoal, pMin, revenueP10: q(revs, 0.1), revenueP50: q(revs, 0.5), revenueP90: q(revs, 0.9), unitsP50: q(units, 0.5),
     expectedRepUnits, expectedNonRepUnits, expectedPipelineUnits: pipe.total, expectedNewLeadUnits: sum(perRep.map((r) => leadsExpected * r.leadsShare * r.p * shareNew)), leadsExpected, leadsNeeded, capacityUnits, capacityBound, repCount: n,
@@ -327,5 +329,5 @@ export function forecastMonth(g: Goals, inf: Inferred, act: Actuals, plan: Retur
 export function nextMonthLeadNeed(nextRepUnits: number | null, inf: Inferred): number | null {
   if (nextRepUnits == null) return null;
   const s1 = inf.lagShares[1] ?? 0.29;
-  return (nextRepUnits * s1) / Math.max(0.005, inf.conversion);
+  return Math.ceil((nextRepUnits * s1) / Math.max(0.005, inf.conversion));
 }
