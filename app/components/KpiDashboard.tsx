@@ -62,7 +62,7 @@ export function KpiDashboard() {
       </div>
       <p className="viewsub">
         Four KPIs, reviewed Monday mornings, recorded monthly. <b>Sales</b>: hit the unit goal <i>or</i> the revenue goal. <b>Engagement</b>: MTD average productive share ≥ {cfg?.engagement_good ?? 80}% (below {cfg?.engagement_bad ?? 65}% is very bad).
-        <b> Lead handling</b>: {cfg?.attempt_target ?? 80}% attempted / {cfg?.contact_target ?? 20}% contacted, weighted by lead share — the index is handled ÷ (team leads × the rep's fair share), so 80% of a small share scores lower than 80% of a big one.
+        <b> Lead handling</b>: {cfg?.attempt_target ?? 80}% of their leads attempted / {cfg?.contact_target ?? 20}% contacted, with their share of the month's leads shown alongside.
         <b> Call reviews</b>: average scorecard ≥ {cfg?.review_min ?? 3} / 5.{data ? ` Through ${data.asOf}.` : ""}
       </p>
       {cfg && (
@@ -116,9 +116,9 @@ export function KpiDashboard() {
                   {/* 3. Leads */}
                   <div className="kpi-tile" style={{ ["--kpi" as any]: COLOR[r.leads.status] }}>
                     <div className="kpi-title">Lead handling <span>{LABEL[r.leads.status]}</span></div>
-                    <div className="kpi-big">{pct(r.leads.attemptIndex)} <small>attempt index</small> · {pct(r.leads.contactIndex)} <small>contact</small></div>
+                    <div className="kpi-big">{pct(r.leads.attemptRate)} <small>attempted</small> · {pct(r.leads.contactRate)} <small>contacted</small></div>
                     <div className="kpi-sub">
-                      {r.leads.leads} leads = {r.leads.share == null ? "—" : Math.round(r.leads.share * 100) + "%"} of {r.leads.teamLeads} (fair share {Math.round(r.leads.fairShare * 100)}%) · raw {pct(r.leads.attemptRate)} attempted / {pct(r.leads.contactRate)} contacted
+                      {r.leads.leads} of the team's {r.leads.teamLeads} leads this month = <b>{r.leads.share == null ? "—" : Math.round(r.leads.share * 100) + "% share"}</b> · goals {cfg!.attempt_target}% / {cfg!.contact_target}%
                     </div>
                   </div>
                   {/* 4. Reviews */}
@@ -162,7 +162,7 @@ function Dots({ r }: { r: Rep }) {
   const items: [string, Status, string][] = [
     ["Sales", r.sales.status, `${r.sales.units} units · ${usd(r.sales.revenueCents)}`],
     ["Engagement", r.engagement.status, pct(r.engagement.avgPct)],
-    ["Leads", r.leads.status, `${pct(r.leads.attemptIndex)} / ${pct(r.leads.contactIndex)}`],
+    ["Leads", r.leads.status, `${pct(r.leads.attemptRate)} / ${pct(r.leads.contactRate)}`],
     ["Reviews", r.reviews.status, r.reviews.avg == null ? "—" : r.reviews.avg.toFixed(2)],
   ];
   return <span style={{ display: "inline-flex", gap: 4 }}>{items.map(([k, s, v]) => <span key={k} title={`${k}: ${v}`} style={{ width: 10, height: 10, borderRadius: "50%", background: COLOR[s], display: "inline-block" }} />)}</span>;

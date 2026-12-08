@@ -96,11 +96,12 @@ export async function GET(req: NextRequest) {
   const repIds = (repsRes.data ?? []).map((r: any) => r.id);
   const [{ data: repPd }, { data: wonDeals }] = await Promise.all([
     db.from("reps").select("id, pipedrive_user_id").in("id", repIds),
-    db.from("crm_deals").select("owner_pipedrive_id, won_at").eq("status", "won").gte("won_at", since).limit(5000),
+    // Confirmations land on the SALE date (sold_at, else won_at) — see migration 00206.
+    db.from("crm_deals").select("owner_pipedrive_id, won_at, sold_at").eq("status", "won").or(`sold_at.gte.${since},and(sold_at.is.null,won_at.gte.${since})`).limit(5000),
   ]);
   const repByPd = new Map((repPd ?? []).filter((r: any) => r.pipedrive_user_id != null).map((r: any) => [r.pipedrive_user_id, r.id]));
   const wins = (wonDeals ?? [])
-    .map((d: any) => ({ rep_id: repByPd.get(d.owner_pipedrive_id) as string | undefined, won_at: d.won_at as string }))
+    .map((d: any) => ({ rep_id: repByPd.get(d.owner_pipedrive_id) as string | undefined, won_at: (d.sold_at ?? d.won_at) as string }))
     .filter((w) => w.rep_id) as { rep_id: string; won_at: string }[];
 
   const timeZone = envOptional("APP_TIMEZONE") ?? "America/Los_Angeles";

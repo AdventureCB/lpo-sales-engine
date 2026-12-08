@@ -7,10 +7,12 @@ import { scoreboardReps } from "./scoreboard-reps";
  *   sales      units ≥ unit goal OR revenue ≥ revenue goal (won deals by owner, won_at in month)
  *   engagement MTD average of daily productive share (rep_engagement_daily; days ≥ 30 min observed)
  *              ≥ good (80) → ok · ≥ bad (65) → warn · else → bad
- *   leads      attempted / contacted, WEIGHTED by lead share: index = handled ÷ (team leads × fair share),
- *              so 80% of a 20% share scores lower than 80% of a 60% share. Fair share = the rep's
- *              routing share when weighted routing has computed one, else 1/N.
- *   reviews    average call-review score (hit 1 / partial 0.5 / missed 0, out of 5) ≥ review_min (3)
+ *   leads      RAW attempted% / contacted% vs 80 / 20 decide the status (Kyle 12/8: part-time reps
+ *              aren't punished for a smaller share). The rep's share of the month's leads is shown
+ *              beside it so they know what they were given; the share-weighted index
+ *              (handled ÷ team leads × fair share) is kept as a secondary number.
+ *   reviews    average call-review score, exactly as the Reviews page computes it: rows not excluded_from_score,
+ *              hit 1 / partial 0.5 / missed 0 over five principles + outcome bonus, capped at 5; ≥ review_min (3)
  * Reviewed weekly (Monday), recorded monthly (rep_kpi_monthly snapshots; locked after month end).
  */
 
@@ -67,10 +69,13 @@ export async function computeRepKpis(db: SupabaseClient, month: string): Promise
   const pdIds = reps.map((r) => r.pipedrive_user_id).filter((x): x is number => x != null);
 
   const [{ data: won }, { data: goals }, { data: daily }, { data: reviews }, { data: weights }, teamReport] = await Promise.all([
-    db.from("crm_deals").select("owner_pipedrive_id, value_cents, won_at").eq("status", "won").gte("won_at", startIso).lt("won_at", endIso).in("owner_pipedrive_id", pdIds.length ? pdIds : [-1]).limit(5000),
+    // Sale date = coalesce(sold_at, won_at) (12/8): a deal confirmed late lands in the month the customer actually bought.
+    db.from("crm_deals").select("owner_pipedrive_id, value_cents, won_at, sold_at").eq("status", "won").in("owner_pipedrive_id", pdIds.length ? pdIds : [-1])
+      .or(`and(sold_at.gte.${startIso},sold_at.lt.${endIso}),and(sold_at.is.null,won_at.gte.${startIso},won_at.lt.${endIso})`).limit(5000),
     db.from("rep_kpi_goals").select("rep_id, month, unit_goal, revenue_goal_cents").lte("month", start).order("month", { ascending: false }),
     db.from("rep_engagement_daily").select("rep_email, day, observed_s, productive_pct, productive_s").gte("day", start).lt("day", end).in("rep_email", reps.map((r) => r.email).filter(Boolean) as string[]),
-    db.from("call_reviews").select("rep, review, created_at").gte("created_at", startIso).lt("created_at", endIso).in("rep", reps.map((r) => r.name)).limit(5000),
+    // Same rows + math as the Reviews page: excluded reviews don't count; effective score = min(5, scorecard + outcome bonus).
+    db.from("call_reviews").select("rep, review, created_at, excluded_from_score, bonus").gte("created_at", startIso).lt("created_at", endIso).in("rep", reps.map((r) => r.name)).limit(5000),
     db.from("routing_weights").select("pipedrive_user_id, share, computed_on").order("computed_on", { ascending: false }).limit(50),
     db.rpc("lead_handling_report", { p_from: startIso, p_to: endIso, p_owner_pd: null, p_exclude_hotlist: true, p_status: "all" }),
   ]);
@@ -105,12 +110,14 @@ export async function computeRepKpis(db: SupabaseClient, month: string): Promise
     const expected = teamLeads * fairShare;
     const attemptRate = leads ? (attempted / leads) * 100 : null, contactRate = leads ? (contacted / leads) * 100 : null;
     const attemptIndex = expected > 0 ? (attempted / expected) * 100 : null, contactIndex = expected > 0 ? (contacted / expected) * 100 : null;
-    const leadStatus: Status = attemptIndex == null ? "na" : worst([
-      statusOf(attemptIndex, cfg.attempt_target, cfg.attempt_target * 0.75),
-      statusOf(contactIndex, cfg.contact_target, cfg.contact_target * 0.75),
+    // Status on the RAW rates (Kyle 12/8: part-timers aren't punished for a
+    // smaller share); the share and the weighted index are shown for awareness.
+    const leadStatus: Status = attemptRate == null ? "na" : worst([
+      statusOf(attemptRate, cfg.attempt_target, cfg.attempt_target * 0.75),
+      statusOf(contactRate, cfg.contact_target, cfg.contact_target * 0.75),
     ]);
     // 4. Reviews
-    const scores = (reviews ?? []).filter((r) => r.rep === rep.name).map((r) => reviewScore(r.review)).filter((s): s is number => s != null);
+    const scores = (reviews ?? []).filter((r) => r.rep === rep.name && !r.excluded_from_score).map((r) => { const s = reviewScore(r.review); return s == null ? null : Math.min(5, s + Number(r.bonus ?? 0)); }).filter((s): s is number => s != null);
     const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
     const reviewStatus: Status = avg == null ? "na" : avg >= cfg.review_min ? "ok" : avg >= cfg.review_min - 0.5 ? "warn" : "bad";
 

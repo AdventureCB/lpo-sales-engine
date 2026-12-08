@@ -336,6 +336,7 @@ export async function POST(req: NextRequest) {
     valueDollars?: number | null;
     stageId?: string;
     status?: string;
+    soldAt?: string | null; // sale date for won deals (Confirm modal / later edit); Shopify detection wins when the rep didn't pick one
     lostReason?: string;
     note?: string;
     noteTitle?: string;
@@ -796,6 +797,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Edit the sale date on an already-won deal.
+  if (body.soldAt !== undefined && !body.status) {
+    if (body.soldAt && !Number.isFinite(Date.parse(body.soldAt))) return NextResponse.json({ error: "bad soldAt" }, { status: 400 });
+    await db.from("crm_deals").update({ sold_at: body.soldAt ? new Date(body.soldAt).toISOString() : null, sold_source: body.soldAt ? "manual" : null, updated_at: new Date().toISOString() }).eq("id", deal.id);
+    await db.from("crm_activities").insert({ deal_id: deal.id, contact_id: deal.contact_id, type: "system", subject: `🗓 Sale date set to ${body.soldAt ? new Date(body.soldAt).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles" }) : "—"}`, actor: user.email, occurred_at: new Date().toISOString() });
+  }
+
   if (body.stageId || body.status) {
     const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
     let pdStageId: number | null = null;
@@ -815,7 +823,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "bad status" }, { status: 400 });
       }
       update.status = body.status;
-      if (body.status === "won") update.won_at = new Date().toISOString();
+      if (body.status === "won") {
+        update.won_at = new Date().toISOString();
+        // Sale date (12/8): the rep's pick, else the contact's first ≥$5k Shopify order in the last 180 days, else now.
+        const picked = body.soldAt && Number.isFinite(Date.parse(body.soldAt)) ? new Date(body.soldAt).toISOString() : null;
+        let detected: string | null = null;
+        if (!picked && deal.contact_id) {
+          const { data: s } = await db.rpc("shopify_sale_for_contact", { p_contact_id: deal.contact_id, p_before: new Date().toISOString() });
+          detected = (Array.isArray(s) ? s[0]?.created_at : null) ?? null;
+        }
+        update.sold_at = picked ?? detected ?? update.won_at;
+        update.sold_source = picked ? "manual" : detected ? "shopify" : "won_at";
+      }
       if (body.status === "lost") {
         update.lost_at = new Date().toISOString();
         if (body.lostReason?.trim()) update.lost_reason = body.lostReason.trim();

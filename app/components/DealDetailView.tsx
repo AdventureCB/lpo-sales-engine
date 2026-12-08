@@ -255,7 +255,20 @@ export function DealDetailView({
   // Upcoming-activity inline editor
   const [editAct, setEditAct] = useState<{ id: string; subject: string; type: string; due: string; priority: boolean } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [modal, setModal] = useState<null | "note" | "schedule" | "sprint" | "lost" | "reopen" | "log" | "snooze" | "campaign">(null);
+  const [modal, setModal] = useState<null | "note" | "schedule" | "sprint" | "lost" | "reopen" | "log" | "snooze" | "campaign" | "sold">(null);
+  // Sale date for the Confirm flow (12/8): prefilled from the contact's Shopify camper order when we find one.
+  const [soldAt, setSoldAt] = useState("");
+  const [soldHint, setSoldHint] = useState<string | null>(null);
+  const [soldEditOnly, setSoldEditOnly] = useState(false);
+  const openSoldModal = async (editOnly: boolean) => {
+    setSoldEditOnly(editOnly); setSoldHint(null);
+    const r = await fetch(`/api/crm/deal/sale-date?id=${encodeURIComponent(data?.deal?.id ?? dealId)}`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    const toLocal = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+    if (editOnly && r?.soldAt) setSoldAt(toLocal(r.soldAt));
+    else if (r?.detected?.date) { setSoldAt(toLocal(r.detected.date)); setSoldHint(`Shopify order ${r.detected.orderName ?? ""} · $${Math.round(r.detected.totalCents / 100).toLocaleString()} on ${new Date(r.detected.date).toLocaleDateString()}`); }
+    else { setSoldAt(toLocal(new Date().toISOString())); setSoldHint("No Shopify camper order found for this contact — pick the date the sale happened."); }
+    setModal("sold");
+  };
   const [campaignList, setCampaignList] = useState<{ id: string; name: string; mode: string }[] | null>(null);
   const [campaignPick, setCampaignPick] = useState("");
   const [campaignMsg, setCampaignMsg] = useState<string | null>(null);
@@ -854,11 +867,13 @@ export function DealDetailView({
                 {outcomeBtn(
                   "won",
                   "✓ Confirmed",
-                  () => {
-                    const wonStage = orderStageId(/confirmed/i);
-                    void update({ status: "won", ...(wonStage ? { stageId: wonStage } : {}) });
-                  },
-                  "Deal executed — archives as won in Confirmed (Won)"
+                  () => void openSoldModal(false),
+                  "Deal executed — archives as won in Confirmed (Won); asks for the sale date"
+                )}
+                {d.status === "won" && (
+                  <button className="btn ghost" style={{ fontSize: 12.5 }} title="Sale date — the month this unit counts in (Shopify order date when we found one)" onClick={() => void openSoldModal(true)}>
+                    🗓 Sold {d.sold_at ? new Date(d.sold_at).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "America/Los_Angeles" }) : d.won_at ? new Date(d.won_at).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "America/Los_Angeles" }) : "—"} ✎
+                  </button>
                 )}
                 {outcomeBtn(
                   "lost",
@@ -1353,6 +1368,30 @@ export function DealDetailView({
             </ActionModal>
           )}
 
+          {modal === "sold" && (
+            <ActionModal title={soldEditOnly ? "Sale date" : "Confirm sale"} onClose={() => setModal(null)}>
+              <div style={{ display: "grid", gap: 10 }}>
+                <div style={{ fontSize: 13, color: "var(--text-2)" }}>When did the customer actually buy? This is the month the unit counts in — not the day it got marked.</div>
+                {soldHint && <div style={{ fontSize: 12.5, color: soldHint.startsWith("Shopify") ? "var(--good)" : "var(--text-3)" }}>{soldHint}</div>}
+                <input type="date" className="vmsel" value={soldAt} max={new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" })} onChange={(e) => setSoldAt(e.target.value)} />
+                <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                  <button className="btn ghost" onClick={() => setModal(null)}>Cancel</button>
+                  <button
+                    className="btn primary"
+                    disabled={saving || !soldAt}
+                    onClick={() => {
+                      const iso = new Date(`${soldAt}T12:00:00-08:00`).toISOString();
+                      const wonStage = orderStageId(/confirmed/i);
+                      void update(soldEditOnly ? { soldAt: iso } : { status: "won", soldAt: iso, ...(wonStage ? { stageId: wonStage } : {}) });
+                      setModal(null);
+                    }}
+                  >
+                    {soldEditOnly ? "Save date" : "✓ Confirm sale"}
+                  </button>
+                </div>
+              </div>
+            </ActionModal>
+          )}
           {modal === "lost" && (
             <ActionModal title="Close out deal" onClose={() => { setModal(null); setLostCat(null); setLostReason(""); setCompetitorName(""); }}>
               <div style={{ display: "grid", gap: 8 }}>
