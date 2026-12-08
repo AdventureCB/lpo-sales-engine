@@ -36,8 +36,9 @@ function mergeDays(days: { date: string; rows: any[] }[]) {
         name: r.name, email: r.email, dialingS: 0, talkingS: 0, inboundTalkS: 0, betweenS: 0, otherS: 0, idleS: 0, engagedS: 0,
         firstAt: null, lastAt: null, dials: 0, connects: 0, surfaces: {}, tools: {},
         actions: { emails: 0, texts: 0, notes: 0, scheduled: 0 }, cycles: 0, avgViewS: null, avgWrapS: null, activeDays: 0,
-        awayS: 0, away: {}, awaySessions: [],
+        awayS: 0, away: {}, awaySessions: [], observedS: 0, productiveS: 0, salesSurfaceS: 0, nonSalesS: 0, productivePct: null,
       };
+      for (const k of ["observedS", "productiveS", "salesSurfaceS", "nonSalesS"]) cur[k] += Number(r[k] ?? 0);
       cur.awayS += Number(r.awayS ?? 0);
       for (const [k, v] of Object.entries(r.away ?? {})) cur.away[k] = (cur.away[k] ?? 0) + Number(v);
       if (Array.isArray(r.awaySessions)) cur.awaySessions = [...cur.awaySessions, ...r.awaySessions].slice(-60);
@@ -57,12 +58,31 @@ function mergeDays(days: { date: string; rows: any[] }[]) {
     }
   }
   for (const cur of merged.values()) {
+    cur.productivePct = cur.observedS > 0 ? Math.min(1, cur.productiveS / cur.observedS) : null;
     if (cur.cycles > 0) {
       cur.avgViewS = viewNum.has(cur.email) ? (viewNum.get(cur.email) ?? 0) / cur.cycles : null;
       cur.avgWrapS = wrapNum.has(cur.email) ? (wrapNum.get(cur.email) ?? 0) / cur.cycles : null;
     }
   }
   return [...merged.values()].sort((a, b) => b.engagedS - a.engagedS);
+}
+
+/** Admin: patch rep_activity_config.config (productive_pct, rep_focus_enabled, kpi_hours). */
+export async function POST(req: NextRequest) {
+  const user = await getSessionUser();
+  if (!user || user.role !== "admin") return NextResponse.json({ error: "admin only" }, { status: 403 });
+  let body: { config?: Record<string, unknown> } = {};
+  try { body = await req.json(); } catch {}
+  const allowed = ["productive_pct", "rep_focus_enabled", "kpi_hours", "productive_prefixes"];
+  const patch = Object.fromEntries(Object.entries(body.config ?? {}).filter(([k]) => allowed.includes(k)));
+  if (!Object.keys(patch).length) return NextResponse.json({ error: "nothing to change" }, { status: 400 });
+  if (patch.productive_pct !== undefined && !(Number(patch.productive_pct) >= 50 && Number(patch.productive_pct) <= 100)) return NextResponse.json({ error: "productive_pct 50–100" }, { status: 400 });
+  const db = supabaseAdmin();
+  const { data: row } = await db.from("rep_activity_config").select("config").eq("id", true).maybeSingle();
+  const config = { ...((row?.config as Record<string, unknown>) ?? {}), ...patch };
+  await db.from("rep_activity_config").update({ config }).eq("id", true);
+  dayCache.clear();
+  return NextResponse.json({ ok: true, config });
 }
 
 /** Admin-only engagement readout: one PT day (+ 7-day trend), or a date
@@ -77,6 +97,8 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   const { data: cfgRow } = await db.from("rep_activity_config").select("config").eq("id", true).maybeSingle();
   const kpiHours = Number((cfgRow?.config as any)?.kpi_hours ?? 4);
+  const productivePct = Number((cfgRow?.config as any)?.productive_pct ?? 80);
+  const repFocusEnabled = !!(cfgRow?.config as any)?.rep_focus_enabled;
 
   // ── Range mode ──
   if (isDay(params.get("start")) && isDay(params.get("end"))) {
@@ -100,7 +122,7 @@ export async function GET(req: NextRequest) {
     for (const t of ((toolCfg?.value as any)?.tools ?? []) as { key: string; label: string; emoji: string }[]) {
       if (t.key && t.label) toolLabels[t.key] = { label: t.label, emoji: t.emoji ?? "🧰" };
     }
-    return NextResponse.json({ start, end, days: dates.length, activeDays, kpiHours, reps, trend, toolLabels });
+    return NextResponse.json({ start, end, days: dates.length, activeDays, kpiHours, productivePct, repFocusEnabled, reps, trend, toolLabels });
   }
 
   // ── Single-day mode ──
@@ -132,5 +154,5 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ date, kpiHours, reps, trend, toolLabels });
+  return NextResponse.json({ date, kpiHours, productivePct, repFocusEnabled, reps, trend, toolLabels });
 }

@@ -106,6 +106,8 @@ html[data-ui="v2"] .sidenav nav a.active::before {
   content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 3px;
   background: linear-gradient(180deg, #38bdf8, #ff6a3d); box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
 }
+html[data-ui="v2"] .focusbar { background: var(--glass); border-color: rgba(255, 255, 255, 0.08); border-radius: 12px; }
+html[data-ui="v2"] .focusbar-track { background: rgba(0, 0, 0, 0.35); }
 html[data-ui="v2"] .deskaway.pick, html[data-ui="v2"] .deskaway.on { background: var(--glass); border-color: rgba(255, 255, 255, 0.08); border-radius: 12px; }
 html[data-ui="v2"] .deskaway.on { border-color: rgba(255, 170, 60, 0.4); background: linear-gradient(180deg, rgba(255, 170, 60, 0.12), rgba(255, 170, 60, 0.05)); }
 html[data-ui="v2"] .sidefoot { border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 12px; gap: 8px; }

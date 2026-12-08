@@ -40,6 +40,15 @@ export interface RepEngagement {
   awayS: number;
   away: Record<string, number>; // reason → seconds (meeting / showroom / other)
   awaySessions: { reason: string; note: string | null; startedAt: string; endedAt: string | null; s: number }[];
+  // The primary KPI (Kyle 12/8): ≥80% of the rep's OWN observed day on sales
+  // work. productive = talk + dial + between + sales surfaces + native tools
+  // (Ops…) + logged Away; nonSales = time on admin/analytics surfaces; idle is
+  // the rest. observed = first→last activity, so part-timers are judged fairly.
+  observedS: number;
+  productiveS: number;
+  salesSurfaceS: number; // non-call time on productive surfaces (subset of productiveS)
+  nonSalesS: number;     // non-call time on non-productive surfaces
+  productivePct: number | null; // productiveS / observedS, null when nothing observed
   // Dialer micro-timings (dialer_cycle_stats).
   cycles: number;
   avgViewS: number | null; // lead painted → first dial press
@@ -120,8 +129,16 @@ function sweep(segs: Seg[], capMs: number) {
   return out;
 }
 
+/** Surfaces that count as sales work when no call is running (overridable via rep_activity_config.config.productive_prefixes). */
+export const DEFAULT_PRODUCTIVE_PREFIXES = ["/dialer", "/crm/deal", "/crm", "/lists", "/hot-list", "/texts", "/inbox", "/outbox", "/demo-finder", "/calendar", "/email-list", "/campaigns", "/lookup", "/whatsapp", "/deposits", "/tools", "/reviews"];
+export function isProductiveSurface(surface: string, prefixes: string[] = DEFAULT_PRODUCTIVE_PREFIXES): boolean {
+  return prefixes.some((p) => surface === p || surface.startsWith(p + "/"));
+}
+
 export async function computeEngagement(db: SupabaseClient, dateStr: string): Promise<RepEngagement[]> {
   const { startMs, endMs } = laDayBounds(dateStr);
+  const { data: cfgRow } = await db.from("rep_activity_config").select("config").eq("id", true).maybeSingle();
+  const productivePrefixes: string[] = Array.isArray((cfgRow?.config as any)?.productive_prefixes) ? (cfgRow!.config as any).productive_prefixes : DEFAULT_PRODUCTIVE_PREFIXES;
   const startIso = new Date(startMs).toISOString();
   const endIso = new Date(endMs).toISOString();
   const nowMs = Date.now();
@@ -264,6 +281,12 @@ export async function computeEngagement(db: SupabaseClient, dateStr: string): Pr
     const first = times.length ? Math.min(...times.map((x) => x.s)) : null;
     const last = times.length ? Math.max(...times.map((x) => x.e)) : null;
     const spanS = first != null && last != null ? (last - first) / 1000 : 0;
+    // Productive share of the observed day.
+    const salesSurfaceS = Object.entries(surfaces).filter(([k]) => isProductiveSurface(k, productivePrefixes)).reduce((a, [, v]) => a + v, 0);
+    const nonSalesS = Object.entries(surfaces).filter(([k]) => !isProductiveSurface(k, productivePrefixes)).reduce((a, [, v]) => a + v, 0);
+    const toolS = Object.values(toolsByRep.get(rep.email as string) ?? {}).reduce((a, v) => a + v, 0);
+    const productiveS = Math.round(agg.dialing + agg.talking + salesSurfaceS + toolS + agg.away);
+    const observedS = Math.round(spanS);
 
     // What they produced that day (outbound only for emails — the Gmail sweep
     // logs inbound rows under the same actor sometimes).
@@ -301,6 +324,11 @@ export async function computeEngagement(db: SupabaseClient, dateStr: string): Pr
       awayS: Math.round(agg.away),
       away,
       awaySessions,
+      observedS,
+      productiveS: Math.min(productiveS, observedS || productiveS),
+      salesSurfaceS: Math.round(salesSurfaceS),
+      nonSalesS: Math.round(nonSalesS),
+      productivePct: observedS > 0 ? Math.min(1, productiveS / observedS) : null,
       cycles: myCycles.length,
       avgViewS: avg(views),
       avgWrapS: avg(wraps),

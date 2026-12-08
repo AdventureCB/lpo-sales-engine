@@ -33,6 +33,7 @@ interface RepRow {
   awayS?: number;
   away?: Record<string, number>;
   awaySessions?: { reason: string; note: string | null; startedAt: string; endedAt: string | null; s: number }[];
+  observedS?: number; productiveS?: number; salesSurfaceS?: number; nonSalesS?: number; productivePct?: number | null;
 }
 const AWAY_META: Record<string, { label: string; color: string }> = {
   meeting: { label: "🗓 Meeting", color: "#c99a3a" },
@@ -173,10 +174,11 @@ export function EngagementView() {
         <h1>⏱ Engagement</h1>
       </div>
       <p className="viewsub">
-        Time engaged in calling per rep — talk & dial time from call records, between-call time from live
-        activity, idle = uncovered gaps. KPI: {data?.kpiHours ?? 4}h/day engaged. "Other work" (CRM/admin
-        pages) is tracked but doesn't count.
+        Primary KPI (12/8): <b>{(data as any)?.productivePct ?? 80}% of each rep's own observed day on sales work</b> — phone time, sales pages
+        (dialer, deals, lists, texts, Gorgias…), Ops/tools and logged Away time. Phone time ≥ {data?.kpiHours ?? 4}h/day stays the most valuable
+        piece inside it. Idle = uncovered gaps; non-sales pages (scoreboard, settings, analytics) count against.
       </p>
+      <KpiControls productivePct={(data as any)?.productivePct ?? 80} repFocusEnabled={!!(data as any)?.repFocusEnabled} onSaved={() => void load(query)} />
 
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 18, flexWrap: "wrap" }}>
         <div style={{ display: "flex", gap: 4 }}>
@@ -246,15 +248,23 @@ export function EngagementView() {
         const dialerActiveS = r.talkingS - r.inboundTalkS + r.dialingS + (r.surfaces?.["/dialer"] ?? 0);
         const pct = Math.min(r.engagedS / goalS, 1);
         const met = r.engagedS >= goalS;
+        const target = ((data as any)?.productivePct ?? 80) / 100;
+        const pp = r.productivePct ?? null;
+        const ppMet = pp != null && pp >= target;
+        const ppColor = pp == null ? "var(--text-3)" : pp >= target ? "var(--good)" : pp >= target - 0.15 ? "var(--warn)" : "var(--crit)";
         return (
           <div key={r.email || r.repId} className="card" style={{ marginBottom: 14, padding: "16px 18px" }}>
             <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
               <b style={{ fontSize: 16 }}>{r.name}</b>
-              <span style={{ fontSize: 20, fontWeight: 800, color: met ? "var(--good)" : "var(--text-1)" }}>
+              <span style={{ fontSize: 22, fontWeight: 800, color: ppColor }} title={`${hm(r.productiveS ?? 0)} productive of ${hm(r.observedS ?? 0)} observed`}>
+                {pp == null ? "—" : `${Math.round(pp * 100)}%`}
+              </span>
+              <span style={{ fontSize: 13, color: "var(--text-3)" }}>productive {ppMet ? "✓" : `(goal ${Math.round(target * 100)}%)`} · {hm(r.productiveS ?? 0)} of {hm(r.observedS ?? 0)}</span>
+              <span style={{ fontSize: 16, fontWeight: 700, color: met ? "var(--good)" : "var(--text-1)", marginLeft: 8 }}>
                 {hm(r.engagedS)}
               </span>
               <span style={{ fontSize: 13, color: "var(--text-3)" }}>
-                engaged {met ? "✓ goal met" : `of ${isRange ? hm(goalS) : `${data.kpiHours}h`} goal`}
+                on the phone {met ? "✓" : `of ${isRange ? hm(goalS) : `${data.kpiHours}h`}`}
                 {isRange && (r as any).activeDays != null ? ` · ${hm(r.engagedS / Math.max(1, (r as any).activeDays))}/active day` : ""}
               </span>
               <span style={{ fontSize: 12.5, color: "var(--text-3)", marginLeft: "auto" }}>
@@ -263,9 +273,13 @@ export function EngagementView() {
               </span>
             </div>
 
-            {/* KPI progress */}
-            <div style={{ height: 6, borderRadius: 4, background: "var(--surface-2)", marginBottom: 12, overflow: "hidden" }}>
-              <div style={{ width: `${pct * 100}%`, height: "100%", borderRadius: 4, background: met ? "var(--good)" : "var(--accent)" }} />
+            {/* KPI progress: productive share (primary) with the goal tick; phone-time sub-goal as a thin line under it */}
+            <div style={{ height: 8, borderRadius: 4, background: "var(--surface-2)", marginBottom: 4, overflow: "hidden", position: "relative" }}>
+              <div style={{ width: `${Math.min(100, (pp ?? 0) * 100)}%`, height: "100%", borderRadius: 4, background: ppColor }} />
+              <div style={{ position: "absolute", left: `${target * 100}%`, top: 0, bottom: 0, width: 2, background: "var(--text-1)", opacity: 0.55 }} />
+            </div>
+            <div style={{ height: 3, borderRadius: 2, background: "var(--surface-2)", marginBottom: 12, overflow: "hidden" }} title={`Phone time ${hm(r.engagedS)} of ${hm(goalS)}`}>
+              <div style={{ width: `${pct * 100}%`, height: "100%", borderRadius: 2, background: met ? "var(--good)" : "var(--accent)" }} />
             </div>
 
             {/* Day composition */}
@@ -358,6 +372,35 @@ export function EngagementView() {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+
+/** Admin knobs for the KPI: the productive-share target and whether reps can see their own Focus page / sidebar meter. */
+function KpiControls({ productivePct, repFocusEnabled, onSaved }: { productivePct: number; repFocusEnabled: boolean; onSaved: () => void }) {
+  const [pct, setPct] = useState(productivePct);
+  const [on, setOn] = useState(repFocusEnabled);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setPct(productivePct); setOn(repFocusEnabled); }, [productivePct, repFocusEnabled]);
+  const save = async (patch: Record<string, unknown>) => {
+    setBusy(true);
+    await fetch("/api/admin/engagement", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ config: patch }) }).catch(() => {});
+    setBusy(false); onSaved();
+  };
+  return (
+    <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", fontSize: 13, margin: "-4px 0 14px", color: "var(--text-2)" }}>
+      <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        Goal
+        <input className="vmsel" type="number" min={50} max={100} step={5} value={pct} onChange={(e) => setPct(Number(e.target.value))} onBlur={() => pct !== productivePct && void save({ productive_pct: pct })} style={{ width: 70 }} disabled={busy} />
+        % productive
+      </label>
+      <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <input type="checkbox" checked={on} disabled={busy} onChange={(e) => { setOn(e.target.checked); void save({ rep_focus_enabled: e.target.checked }); }} />
+        Reps can see their own <b>My Focus</b> page + sidebar meter {on ? "(ON)" : "(off — admin preview only)"}
+      </label>
+      <a href="/focus" className="btn ghost" style={{ padding: "4px 10px", fontSize: 12.5 }}>Preview My Focus →</a>
+      <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 12.5 }} onClick={() => window.dispatchEvent(new Event("focus-nudge-preview"))} title="Show what the idle nudge looks like in the sidebar">Preview nudge</button>
     </div>
   );
 }

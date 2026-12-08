@@ -10,6 +10,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { ChatDock } from "./ChatDock";
 import { InboundTextWatcher } from "./InboundTextWatcher";
 import { DeskAwayButton } from "./DeskAwayButton";
+import { FocusBar } from "./FocusBar";
 import { PriorityFollowupWatcher } from "./PriorityFollowupWatcher";
 import { CallDock } from "./CallDock";
 import { ToolFocusWatcher } from "./ToolFocusWatcher";
@@ -132,7 +133,8 @@ export function AppShell({
         </nav>
         {/* v2 skin: reorganised nav with line icons (swapped in by CSS; v1 nav stays for the default UI) */}
         <SideNavV2 active={active} isAdmin={isAdmin} />
-        {/* Pinned: the nav scrolls above it, this stays put (Kyle 12/5) */}
+        {/* Pinned: the nav scrolls above it, these stay put (Kyle 12/5, 12/8) */}
+        <FocusBar isAdmin={isAdmin} />
         <DeskAwayButton />
         <div className="sidefoot">
           <NotificationBell />
