@@ -21,6 +21,7 @@ const pct = (v: number | null | undefined, d = 0) => (v == null ? "—" : `${(v 
 const n1 = (v: number | null | undefined, d = 1) => (v == null ? "—" : v.toFixed(d));
 const monthLabel = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString([], { month: "long", year: "numeric", timeZone: "UTC" });
 const shiftMonth = (m: string, n: number) => { const [y, mo] = m.split("-").map(Number); return new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7); };
+const inmonthShareSafe = (v: number | null) => (v == null || !Number.isFinite(v) ? null : Math.min(1, Math.max(0, v)));
 const probColor = (p: number | null) => (p == null ? "var(--text-3)" : p >= 0.7 ? "var(--good)" : p >= 0.4 ? "var(--warn)" : "var(--crit)");
 
 export function GoalsView() {
@@ -145,15 +146,84 @@ export function GoalsView() {
           {/* ── 2. Leads */}
           <div className="card" style={{ padding: "16px 18px", marginBottom: 14 }}>
             <h3 style={{ marginTop: 0 }}>2 · Leads</h3>
-            <div className="goal-kpis">
-              <div><div className="goal-k">Conversion (mature leads)</div><div className="goal-v2">{pct(inf.conversion, 1)}</div><div className="goal-s">{inf.matureWins} sales from {inf.matureLeads} leads ≥ 90 days old · hot list & existing customers excluded</div></div>
-              <div><div className="goal-k">When they buy</div><div className="goal-v2">{pct(inf.lagShares[0])} / {pct(inf.lagShares[1])} / {pct(inf.lagShares[2])}</div><div className="goal-s">same month / next / 2 months later ({pct(inf.lagShares[3])} later still)</div></div>
-              <div><div className="goal-k">Pipeline will yield</div><div className="goal-v2">{n1(L.pipelineUnitsExpected, 1)} units</div><div className="goal-s">{L.openPipeline} open leads from the last 4 months, by age and conversion curve, in the next {L.remainingDays} days</div></div>
-              <div><div className="goal-k">New leads will yield</div><div className="goal-v2">{n1(L.newLeadUnitsExpected, 1)} units</div><div className="goal-s">{n1(L.perDay, 1)}/day run-rate → {n1(L.expectedRestOfMonth, 0)} more leads this month</div></div>
-              <div><div className="goal-k">Leads needed (rest of month)</div><div className="goal-v2" style={{ color: L.supportsGoal == null ? undefined : L.supportsGoal ? "var(--good)" : "var(--crit)" }}>{n1(L.neededRestOfMonth, 0)}</div><div className="goal-s">{L.supportsGoal == null ? "set a goal" : L.supportsGoal ? "current run-rate covers it" : `run-rate is ${n1(L.expectedRestOfMonth, 0)} — short by ${n1((L.neededRestOfMonth ?? 0) - L.expectedRestOfMonth, 0)}`}</div></div>
-              <div><div className="goal-k">For next month</div><div className="goal-v2">{n1(L.neededForNextMonth, 0)} leads</div><div className="goal-s">this month's leads that next month's rep units lean on ({pct(inf.lagShares[1])} of sales come from the prior month's leads)</div></div>
-            </div>
-            <div style={{ fontSize: 12.5, color: "var(--text-3)", marginTop: 8 }}>Conversion by source (last 6 months): {(inf.sourceMix as any[]).slice(0, 7).map((s) => `${s.source} ${pct(s.p, 1)} (${s.leads})`).join(" · ")}</div>
+            {(() => {
+              const cohorts = (inf.cohorts ?? []) as { m: string; leads: number; wins: number; rate: number; ageDays: number; maturity: number; projectedRate: number; projectedWins: number; mature: boolean; inWindow: boolean }[];
+              const cw = inf.conversionWindow as { from: string; to: string; leads: number; projectedWins: number };
+              const mon = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString([], { month: "short", timeZone: "UTC" });
+              const repTarget = plan.repUnitsGoal, repMtd = Object.values(act.repUnitsMtd as Record<string, number>).reduce((a, b) => a + Number(b), 0);
+              const fromNew = repTarget == null ? null : Math.max(0, repTarget - repMtd - L.pipelineUnitsExpected);
+              const inMonthShare = L.newLeadUnitsExpected > 0 && L.expectedRestOfMonth > 0 ? L.newLeadUnitsExpected / (L.expectedRestOfMonth * inf.conversion) : null;
+              const perDayNeeded = L.neededRestOfMonth != null && L.remainingDays > 0 ? L.neededRestOfMonth / L.remainingDays : null;
+              return (
+                <>
+                  {/* A. Conversion */}
+                  <div className="goal-sub">
+                    <div className="goal-k">Lead → camper sale</div>
+                    <div style={{ display: "flex", gap: 16, alignItems: "baseline", flexWrap: "wrap" }}>
+                      <span className="goal-v2">{pct(inf.conversion, 1)}</span>
+                      <span style={{ fontSize: 13, color: "var(--text-2)" }}>of leads created <b>{mon(cw.from)}–{mon(cw.to)}</b> buy a camper ({cw.leads.toLocaleString()} leads → ≈{Math.round(cw.projectedWins)} sales). Young months are projected to their finish using the timing curve below; hot-list imports and existing customers aren't counted as leads.</span>
+                    </div>
+                    <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 8, fontSize: 12.5 }}>
+                      <thead><tr>{["Lead month", "Leads", "Sold so far", "Rate so far", "Age", "Expected final"].map((h, i) => <th key={h} style={{ textAlign: i ? "right" : "left", padding: "4px 6px", color: "var(--text-3)", fontWeight: 600, borderBottom: "1px solid var(--border-soft)", fontSize: 11.5 }}>{h}</th>)}</tr></thead>
+                      <tbody>
+                        {cohorts.slice(-8).map((c) => (
+                          <tr key={c.m} style={{ opacity: c.inWindow ? 1 : 0.55 }}>
+                            <td style={{ padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{mon(c.m)} {c.m.slice(0, 4)}{c.inWindow ? "" : <span style={{ color: "var(--text-3)" }}> · not in headline</span>}</td>
+                            <td style={{ textAlign: "right", padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{c.leads.toLocaleString()}</td>
+                            <td style={{ textAlign: "right", padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{c.wins}</td>
+                            <td style={{ textAlign: "right", padding: "4px 6px", borderBottom: "1px solid var(--border-soft)" }}>{pct(c.rate, 1)}</td>
+                            <td style={{ textAlign: "right", padding: "4px 6px", borderBottom: "1px solid var(--border-soft)", color: "var(--text-3)" }}>{c.ageDays}d {c.mature ? "· mature" : `· ${Math.round(c.maturity * 100)}% in`}</td>
+                            <td style={{ textAlign: "right", padding: "4px 6px", borderBottom: "1px solid var(--border-soft)", fontWeight: 700 }}>{c.mature ? pct(c.rate, 1) : `≈${pct(c.projectedRate, 1)}`}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* B. Timing */}
+                  <div className="goal-sub">
+                    <div className="goal-k">When buyers buy (after the lead arrives)</div>
+                    <div style={{ fontSize: 13.5, color: "var(--text-2)", marginTop: 4 }}>
+                      Half of the people who buy do so within <b>{inf.medianDaysToBuy ?? "—"} days</b>; {pct((inf.lagDays as any[]).find((x) => x.d === 30)?.f)} within a month, {pct((inf.lagDays as any[]).find((x) => x.d === 90)?.f)} within three. By calendar month: <b>{pct(inf.lagShares[0])}</b> buy in the month the lead came in, <b>{pct(inf.lagShares[1])}</b> the next month, {pct(inf.lagShares[2])} two months later, {pct(inf.lagShares[3])} later than that.
+                    </div>
+                    <div style={{ display: "flex", gap: 4, marginTop: 8, height: 14, borderRadius: 6, overflow: "hidden", border: "1px solid var(--border-soft)" }}>
+                      {(inf.lagShares as number[]).map((v, i) => <div key={i} title={["same month", "next month", "2 months later", "later"][i] + ` ${pct(v)}`} style={{ width: `${v * 100}%`, background: ["#4cc44c", "#4a94ec", "#7a5cc9", "#9c9285"][i] }} />)}
+                    </div>
+                    <div style={{ display: "flex", gap: 14, fontSize: 11.5, color: "var(--text-3)", marginTop: 4 }}>{["same month", "next month", "2 months later", "later"].map((l, i) => <span key={l}><span style={{ display: "inline-block", width: 9, height: 9, borderRadius: 2, background: ["#4cc44c", "#4a94ec", "#7a5cc9", "#9c9285"][i], marginRight: 4 }} />{l}</span>)}</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-3)", marginTop: 6 }}>So a month's sales lean on two lead months: this one and the one before. Leads you generate now are mostly this month's and next month's sales.</div>
+                  </div>
+
+                  {/* C. This month's maths */}
+                  <div className="goal-sub">
+                    <div className="goal-k">This month, for the reps' {repTarget ?? "—"} units</div>
+                    {repTarget == null ? <div className="viewsub">Set a revenue goal above and this becomes the lead plan.</div> : (
+                      <div className="goal-math">
+                        <div><span className="goal-math-n">{repMtd}</span><span>already sold by reps</span></div>
+                        <div className="goal-math-op">+</div>
+                        <div><span className="goal-math-n">{n1(L.pipelineUnitsExpected, 1)}</span><span>expected from the {L.openPipeline.toLocaleString()} open leads, given their age and the timing curve</span></div>
+                        <div className="goal-math-op">+</div>
+                        <div><span className="goal-math-n" style={{ color: L.supportsGoal ? "var(--good)" : "var(--crit)" }}>{fromNew == null ? "—" : n1(fromNew, 1)}</span><span>must come from leads not created yet</span></div>
+                        <div className="goal-math-op">→</div>
+                        <div><span className="goal-math-n" style={{ color: L.supportsGoal ? "var(--good)" : "var(--crit)" }}>{L.neededRestOfMonth == null ? "—" : L.neededRestOfMonth.toLocaleString()}</span><span>new leads needed in the next {L.remainingDays} days{perDayNeeded != null ? ` (${n1(perDayNeeded, 1)}/day)` : ""}: {pct(inf.conversion, 1)} convert, and only {pct(inmonthShareSafe(inMonthShare))} of those sales land before month end</span></div>
+                      </div>
+                    )}
+                    <div style={{ fontSize: 13, marginTop: 8, color: "var(--text-2)" }}>
+                      Run-rate is <b>{n1(L.perDay, 1)} leads/day</b> (last 30 days) → about <b>{Math.round(L.expectedRestOfMonth).toLocaleString()}</b> more this month.{" "}
+                      {L.supportsGoal == null ? "" : L.supportsGoal ? <span style={{ color: "var(--good)", fontWeight: 700 }}>✓ That covers it.</span> : <span style={{ color: "var(--crit)", fontWeight: 700 }}>Short by {Math.round((L.neededRestOfMonth ?? 0) - L.expectedRestOfMonth).toLocaleString()} leads.</span>}
+                      {L.neededForNextMonth != null && <> Next month's rep target also wants <b>{L.neededForNextMonth.toLocaleString()}</b> of this month's leads ({pct(inf.lagShares[1])} of a month's sales come from the prior month's leads).</>}
+                    </div>
+                  </div>
+
+                  {/* D. Sources */}
+                  <div className="goal-sub" style={{ borderBottom: 0, paddingBottom: 0 }}>
+                    <div className="goal-k">Conversion by source · leads from {mon(cw.from)}–{mon(cw.to)}</div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                      {(inf.sourceMix as any[]).slice(0, 9).map((s) => <span key={s.source} className="tx-chip" style={{ padding: "3px 9px", fontSize: 12.5 }}>{s.source} <b>{pct(s.p, 1)}</b> <span style={{ color: "var(--text-3)" }}>· {s.leads} leads</span></span>)}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* ── 3. Spend */}

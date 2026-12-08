@@ -96,6 +96,11 @@ aside.sidenav {
 .goal-rep { display: grid; gap: 3px; font-size: 12.5px; color: var(--text-2); min-width: 120px; }
 .goal-rep input { width: 90px; font-size: 13.5px; }
 .goal-rep em { font-style: normal; color: var(--text-3); font-size: 11px; }
+.goal-sub { padding: 10px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.goal-math { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; margin-top: 6px; }
+.goal-math > div { display: grid; gap: 2px; max-width: 220px; font-size: 12px; color: var(--text-3); }
+.goal-math-n { font-size: 22px; font-weight: 800; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.goal-math-op { font-size: 22px; font-weight: 300; color: var(--text-3); align-self: start; padding-top: 2px; }
 .goal-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 8px; }
 /* Rep KPI scorecards */
 .kpi-card { padding: 16px 18px; margin-bottom: 14px; }

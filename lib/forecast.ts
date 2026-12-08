@@ -29,6 +29,10 @@ export interface Inferred {
   avgPriceCents: number; avgPriceMonths: { m: string; avg: number; n: number }[];
   nonRepShare: number; nonRepMonths: { m: string; sales: number; nonRep: number }[];
   conversion: number; matureLeads: number; matureWins: number;
+  // Monthly cohorts (lead-creation month): sales so far, and the lag-curve projection of where each will finish.
+  cohorts: { m: string; leads: number; wins: number; rate: number; ageDays: number; maturity: number; projectedRate: number; projectedWins: number; mature: boolean; inWindow: boolean }[];
+  conversionWindow: { from: string; to: string; leads: number; projectedWins: number }; // what the headline conversion is built from
+  medianDaysToBuy: number | null;
   lagShares: number[]; // sales by month offset 0,1,2,3+
   lagDays: { d: number; f: number }[]; // cumulative share of eventual sales by days since lead
   sourceMix: { source: string; leads: number; won: number; p: number; share: number }[];
@@ -127,7 +131,7 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   const matureCut = Date.parse(startIso) - 90 * 86_400_000;
   const mature = qual.filter((d) => Date.parse(d.created) < matureCut);
   const matureWins = mature.filter((d) => d.status === "won" && d.sold);
-  const conversion = mature.length ? matureWins.length / mature.length : 0.05;
+  const conversionMature = mature.length ? matureWins.length / mature.length : 0.05;
   const offsets = [0, 0, 0, 0];
   const lagDaysRaw: number[] = [];
   for (const w of matureWins) {
@@ -137,6 +141,27 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   }
   const lagShares = matureWins.length ? offsets.map((n) => n / matureWins.length) : [0.5, 0.29, 0.1, 0.11];
   const lagDays = [3, 7, 14, 21, 30, 45, 60, 90, 120, 180].map((d) => ({ d, f: matureWins.length ? lagDaysRaw.filter((x) => x <= d).length / matureWins.length : Math.min(1, d / 60) }));
+  const sortedLag = [...lagDaysRaw].sort((a, b) => a - b);
+  const medianDaysToBuy = sortedLag.length ? Math.round(sortedLag[Math.floor(sortedLag.length / 2)]) : null;
+  const F = (days: number) => { if (days <= 0) return 0; let prev = { d: 0, f: 0 }; for (const p of lagDays) { if (days <= p.d) return prev.f + (p.f - prev.f) * ((days - prev.d) / (p.d - prev.d)); prev = p; } return 1; };
+  // Cohorts by lead month, maturity-adjusted: projected final rate = rate so far ÷ F(cohort age at its midpoint).
+  const asOfMs = Math.min(Date.now(), Date.parse(startIso) + 31 * 86_400_000);
+  const byCohort = new Map<string, { leads: number; wins: number; createdMs: number[] }>();
+  for (const d of qual) { const m = laMonth(d.created); const c = byCohort.get(m) ?? { leads: 0, wins: 0, createdMs: [] }; c.leads++; if (d.status === "won" && d.sold) c.wins++; c.createdMs.push(Date.parse(d.created)); byCohort.set(m, c); }
+  const windowFrom = monthAdd(month, -6), windowTo = monthAdd(month, -1);
+  const cohorts = [...byCohort.entries()].sort().filter(([m]) => m < month).map(([m, c]) => {
+    const mid = c.createdMs.length ? c.createdMs.reduce((a, b) => a + b, 0) / c.createdMs.length : Date.parse(`${m}-15T12:00:00Z`);
+    const ageDays = Math.max(0, (asOfMs - mid) / 86_400_000);
+    const maturity = Math.max(0.15, F(ageDays)); // never divide by a sliver
+    const rate = c.leads ? c.wins / c.leads : 0;
+    const projectedRate = Math.min(1, rate / maturity);
+    return { m, leads: c.leads, wins: c.wins, rate, ageDays: Math.round(ageDays), maturity, projectedRate, projectedWins: projectedRate * c.leads, mature: ageDays >= 90, inWindow: m >= windowFrom && m <= windowTo && ageDays >= 30 };
+  });
+  const win = cohorts.filter((c) => c.inWindow);
+  const winLeads = sum(win.map((c) => c.leads)), winProj = sum(win.map((c) => c.projectedWins));
+  const conversionWindow = { from: windowFrom, to: windowTo, leads: winLeads, projectedWins: winProj };
+  // Headline conversion: lead-weighted, maturity-adjusted rate over the last six lead months (the current process), else the long-run mature rate.
+  const conversion = winLeads >= 200 ? winProj / winLeads : conversionMature;
   // Source mix (last 6 months of qualifying leads) with per-source conversion from mature leads.
   const recentQual = qual.filter((d) => Date.parse(d.created) >= Date.parse(sixAgo) && Date.parse(d.created) < Date.parse(startIso));
   const bySrc = new Map<string, { leads: number; matureLeads: number; won: number }>();
@@ -151,7 +176,11 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
     const won = mine.filter((d) => d.status === "won").length;
     const months = [...(unitsByRepMonth.get(String(pd)) ?? new Map()).values()] as number[];
     const myRecent = recentQual.filter((d) => d.owner_pipedrive_id === pd);
-    return { repId: r.id, name: r.name, pd, leads: mine.length, won, p: mine.length >= 40 ? won / mine.length : conversion, maxUnitsMonth: months.length ? Math.max(...months) : 0, avgUnitsMonth: months.length ? mean(months) : 0, leadsPerMonth: myRecent.length / 6, routingShare: routingShare.get(Number(pd)) ?? null };
+    // Rep conversion the same way: their last six lead months, maturity-adjusted per cohort.
+    let myProj = 0, myLeads = 0;
+    for (const d of myRecent) { const m = laMonth(d.created); const c = cohorts.find((x) => x.m === m); if (!c || !c.inWindow) continue; myLeads++; if (d.status === "won" && d.sold) myProj += 1 / c.maturity; }
+    const pRep = myLeads >= 40 ? Math.min(1, myProj / myLeads) : mine.length >= 40 ? won / mine.length : conversion;
+    return { repId: r.id, name: r.name, pd, leads: myLeads || mine.length, won: myLeads ? Math.round(myProj) : won, p: pRep, maxUnitsMonth: months.length ? Math.max(...months) : 0, avgUnitsMonth: months.length ? mean(months) : 0, leadsPerMonth: myRecent.length / 6, routingShare: routingShare.get(Number(pd)) ?? null };
   });
   const nowMs = Date.now();
   const last30 = qual.filter((d) => Date.parse(d.created) >= nowMs - 30 * 86_400_000 && Date.parse(d.created) <= nowMs).length;
@@ -162,6 +191,7 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   return {
     camperShare, camperShareMonths, avgPriceCents, avgPriceMonths, nonRepShare, nonRepMonths, conversion, matureLeads: mature.length, matureWins: matureWins.length,
     lagShares, lagDays, sourceMix, reps, nonCamperMonthlyCents, nonCamperSdCents, nonRepUnitsMonthly, leadsPerDay,
+    cohorts, conversionWindow, medianDaysToBuy,
     cpl: { blendedCents, channels, spend30Cents: cost?.totals.spendCents ?? 0, newDeals30: last30 },
     ...({ priceSdLog } as any),
   };
