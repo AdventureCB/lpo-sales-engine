@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 
 /**
  * Rep KPI scorecards (Kyle 12/8) — four KPIs per rep for the month, reviewed
@@ -8,7 +9,7 @@ import { useCallback, useEffect, useState } from "react";
  */
 type Status = "ok" | "warn" | "bad" | "na";
 interface Rep {
-  repId: string; name: string; email: string | null;
+  repId: string; name: string; email: string | null; pipedriveUserId?: number | null;
   sales: { units: number; revenueCents: number; unitGoal: number | null; revenueGoalCents: number | null; goalMonth: string | null; status: Status; pctOfGoal: number | null };
   engagement: { avgPct: number | null; days: number; weightedPct: number | null; status: Status; daily: { day: string; pct: number | null; observedS: number }[] };
   leads: { leads: number; attempted: number; contacted: number; attemptRate: number | null; contactRate: number | null; share: number | null; fairShare: number; attemptIndex: number | null; contactIndex: number | null; teamLeads: number; status: Status };
@@ -98,6 +99,7 @@ export function KpiDashboard() {
                     <div className="kpi-sub">
                       {r.sales.unitGoal == null && r.sales.revenueGoalCents == null ? "No goal set" : <>Goal {r.sales.unitGoal ?? "—"} units or {r.sales.revenueGoalCents != null ? usd(r.sales.revenueGoalCents) : "—"}{r.sales.pctOfGoal != null ? ` · ${Math.round(r.sales.pctOfGoal * 100)}% there` : ""}{r.sales.goalMonth && !r.sales.goalMonth.startsWith(month) ? ` (carried from ${r.sales.goalMonth.slice(0, 7)})` : ""}</>}
                     </div>
+                    <Link className="kpi-link" href={`/kpi/sales?rep=${r.repId}&month=${month}`}>Deposits & confirmed this month →</Link>
                     <div className="kpi-goal">
                       <input className="vmsel" placeholder="units" inputMode="numeric" value={g.units} onChange={(e) => setEditGoals((s) => ({ ...s, [r.repId]: { ...g, units: e.target.value } }))} />
                       <input className="vmsel" placeholder="$ revenue" inputMode="numeric" value={g.revenue} onChange={(e) => setEditGoals((s) => ({ ...s, [r.repId]: { ...g, revenue: e.target.value } }))} />
@@ -109,6 +111,7 @@ export function KpiDashboard() {
                     <div className="kpi-title">Engagement <span>{LABEL[r.engagement.status]}</span></div>
                     <div className="kpi-big">{pct(r.engagement.avgPct)} <small>MTD avg</small></div>
                     <div className="kpi-sub">{r.engagement.days} working days · time-weighted {pct(r.engagement.weightedPct)} · goal ≥{cfg!.engagement_good}%</div>
+                    <Link className="kpi-link" href={`/focus?rep=${encodeURIComponent(r.email ?? "")}&date=${data.isCurrent ? "" : `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`}`}>My Focus →</Link>
                     <div className="kpi-spark">
                       {r.engagement.daily.map((d) => <div key={d.day} title={`${d.day}: ${d.pct == null ? "—" : Math.round(d.pct * 100) + "%"}`} style={{ height: Math.max(2, (d.pct ?? 0) * 26), background: d.pct == null ? "var(--border-soft)" : d.pct * 100 >= cfg!.engagement_good ? "var(--good)" : d.pct * 100 >= cfg!.engagement_bad ? "var(--warn)" : "var(--crit)" }} />)}
                     </div>
@@ -118,6 +121,7 @@ export function KpiDashboard() {
                     <div className="kpi-title">Lead handling <span>{LABEL[r.leads.status]}</span></div>
                     <div className="kpi-big">{pct(r.leads.attemptRate)} <small>attempted</small> · {pct(r.leads.contactRate)} <small>contacted</small></div>
                     <div className="kpi-sub">goals {cfg!.attempt_target}% attempted / {cfg!.contact_target}% contacted · {r.leads.leads} of the team's {r.leads.teamLeads} leads</div>
+                    <Link className="kpi-link" href={`/scoreboard?hrep=${r.pipedriveUserId ?? ""}&hstart=${month}-01&hend=${data.isCurrent ? data.asOf : `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`}#lead-handling`}>Lead handling by source →</Link>
                     <div className="kpi-share" title="Share of the month's leads routed to this rep">
                       <span className="kpi-share-n">{r.leads.share == null ? "—" : `${Math.round(r.leads.share * 100)}%`}</span>
                       <span className="kpi-share-l">of this month's leads</span>
@@ -128,6 +132,7 @@ export function KpiDashboard() {
                     <div className="kpi-title">Call reviews <span>{LABEL[r.reviews.status]}</span></div>
                     <div className="kpi-big">{r.reviews.avg == null ? "—" : r.reviews.avg.toFixed(2)} <small>/ 5</small></div>
                     <div className="kpi-sub">{r.reviews.count} reviewed calls · goal ≥ {cfg!.review_min}</div>
+                    <Link className="kpi-link" href={data.isCurrent ? `/reviews?rep=${encodeURIComponent(r.name)}&period=month` : `/reviews?rep=${encodeURIComponent(r.name)}&period=custom&start=${month}-01&end=${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`}>Call reviews →</Link>
                   </div>
                 </div>
               </div>

@@ -30,9 +30,12 @@ export function LeadHandlingSection({ title, intro, status, roster, excludeHotli
   apiPath: string;
   compact?: boolean;
 }) {
-  const [start, setStart] = useState(() => localDate(new Date(Date.now() - 29 * 86_400_000)));
-  const [end, setEnd] = useState(() => localDate(new Date()));
-  const [rep, setRep] = useState("");
+  // Deep link from the Rep KPIs tile: ?hrep=<pipedrive id>&hstart=YYYY-MM-DD&hend=YYYY-MM-DD#lead-handling
+  const qp = (k: string) => { try { return new URLSearchParams(window.location.search).get(k) ?? ""; } catch { return ""; } };
+  const [start, setStart] = useState(() => qp("hstart") || localDate(new Date(Date.now() - 29 * 86_400_000)));
+  const [end, setEnd] = useState(() => qp("hend") || localDate(new Date()));
+  const [rep, setRep] = useState(() => qp("hrep"));
+  useEffect(() => { if (typeof window !== "undefined" && window.location.hash === "#lead-handling") setTimeout(() => document.getElementById("lead-handling")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400); }, []);
   const [data, setData] = useState<HandlingReport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [showUnattempted, setShowUnattempted] = useState(false);
@@ -57,7 +60,7 @@ export function LeadHandlingSection({ title, intro, status, roster, excludeHotli
   const cell = (n: number, d: number, warn?: boolean) => <td style={{ ...td, color: warn && d > 0 && n / d >= 0.25 ? "var(--crit)" : undefined }}>{n} <span style={{ color: "var(--text-3)" }}>{pctOf(n, d)}</span></td>;
   const t = data?.totals;
   return (
-    <div className="card" style={{ marginBottom: 16 }}>
+    <div className="card" id="lead-handling" style={{ marginBottom: 16, scrollMarginTop: 16 }}>
       <h3 style={{ margin: "0 0 4px" }}>{title}</h3>
       <div className="viewsub" style={{ marginBottom: 8 }}>
         {intro} Attempt = outbound call, or a manual text/email from a rep (campaign auto-sends don&apos;t count). Contacted = a connected call, or the customer wrote back by text/email.

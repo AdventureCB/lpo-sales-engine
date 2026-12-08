@@ -22,8 +22,9 @@ const SURF: Record<string, string> = { "/dialer": "Dialer", "/crm/deal": "Deal p
 const label = (k: string) => SURF[k] ?? k.replace(/^\//, "");
 
 export function FocusDashboard({ isAdmin, me }: { isAdmin: boolean; me: string }) {
-  const [rep, setRep] = useState<string>(() => { try { return localStorage.getItem("focusPreviewRep") ?? ""; } catch { return ""; } });
-  const [date, setDate] = useState<string>("");
+  // Deep links from the KPI page: /focus?rep=<email>&date=YYYY-MM-DD
+  const [rep, setRep] = useState<string>(() => { try { const q = new URLSearchParams(window.location.search); return q.get("rep") ?? localStorage.getItem("focusPreviewRep") ?? ""; } catch { return ""; } });
+  const [date, setDate] = useState<string>(() => { try { return new URLSearchParams(window.location.search).get("date") ?? ""; } catch { return ""; } });
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {

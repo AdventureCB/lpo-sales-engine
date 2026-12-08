@@ -246,10 +246,12 @@ export function ReviewsView({ isAdmin }: { isAdmin: boolean }) {
     rank: { rep: string; at: string; score: number | null; bonus?: number }[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [period, setPeriod] = useState<Period>("week");
-  const [customStart, setCustomStart] = useState(() => new Intl.DateTimeFormat("en-CA").format(new Date(Date.now() - 13 * 86_400_000)));
-  const [customEnd, setCustomEnd] = useState(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
-  const [repSel, setRepSel] = useState<string | null>(null); // admin drill-down
+  // Deep link from the Rep KPIs tile: ?rep=<name>&period=month | ?period=custom&start&end
+  const qp = (k: string) => { try { return new URLSearchParams(window.location.search).get(k); } catch { return null; } };
+  const [period, setPeriod] = useState<Period>(() => { const p = qp("period"); return p && ["day", "week", "month", "lastweek", "custom"].includes(p) ? (p as Period) : "week"; });
+  const [customStart, setCustomStart] = useState(() => qp("start") ?? new Intl.DateTimeFormat("en-CA").format(new Date(Date.now() - 13 * 86_400_000)));
+  const [customEnd, setCustomEnd] = useState(() => qp("end") ?? new Intl.DateTimeFormat("en-CA").format(new Date()));
+  const [repSel, setRepSel] = useState<string | null>(() => qp("rep")); // admin drill-down
   const [growthMetric, setGrowthMetric] = useState<"avg" | "quality">("avg");
 
   // The API defaults to a 90-day look-back; a custom range that starts earlier

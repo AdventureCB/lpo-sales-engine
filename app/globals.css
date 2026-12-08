@@ -92,6 +92,8 @@ aside.sidenav {
 .kpi-share { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-soft); }
 .kpi-share-n { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text-1); }
 .kpi-share-l { font-size: 12px; color: var(--text-2); }
+.kpi-link { font-size: 12px; color: var(--accent); text-decoration: none; font-weight: 600; margin-top: 2px; }
+.kpi-link:hover { text-decoration: underline; }
 .kpi-spark { display: flex; gap: 2px; align-items: flex-end; height: 26px; margin-top: 4px; }
 .kpi-spark > div { flex: 1; max-width: 10px; border-radius: 2px; }
 /* Focus meter (pinned above Away) */
