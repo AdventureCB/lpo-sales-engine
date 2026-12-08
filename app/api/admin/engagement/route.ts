@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getSessionUser } from "@/lib/auth";
+import { isAuthorizedCron } from "@/lib/cron";
 import { computeEngagement, laToday } from "@/lib/engagement";
 
 export const runtime = "nodejs";
@@ -68,7 +69,8 @@ function mergeDays(days: { date: string; rows: any[] }[]) {
  * range (?start&end, ≤92 days) summed per rep with a per-day trend. */
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
-  if (!user || user.role !== "admin") return NextResponse.json({ error: "admin only" }, { status: 403 });
+  // Admin session, or the cron bearer for read-only reporting from tooling.
+  if (!isAuthorizedCron(req) && (!user || user.role !== "admin")) return NextResponse.json({ error: "admin only" }, { status: 403 });
 
   const params = new URL(req.url).searchParams;
   const isDay = (s: string | null) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
