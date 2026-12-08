@@ -90,7 +90,16 @@ const SECTIONS: { header: string | null; collapsible?: boolean; items: NavItem[]
   },
 ];
 
-export function AppShell({
+/** Reps get a "My KPIs" nav item once kpi.rep_visible is on (admins always have Rep KPIs). */
+async function repKpisVisible(): Promise<boolean> {
+  try {
+    const { supabaseAdmin } = await import("@/lib/supabase");
+    const { data } = await supabaseAdmin().from("rep_activity_config").select("config").eq("id", true).maybeSingle();
+    return !!(data?.config as any)?.kpi?.rep_visible;
+  } catch { return false; }
+}
+
+export async function AppShell({
   active,
   user,
   children,
@@ -100,6 +109,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const isAdmin = user?.role === "admin";
+  const repKpis = !isAdmin && !!user ? await repKpisVisible() : false;
   return (
     <div className="shell">
       <aside className="sidenav">
@@ -132,7 +142,7 @@ export function AppShell({
           })}
         </nav>
         {/* v2 skin: reorganised nav with line icons (swapped in by CSS; v1 nav stays for the default UI) */}
-        <SideNavV2 active={active} isAdmin={isAdmin} />
+        <SideNavV2 active={active} isAdmin={isAdmin} repKpis={repKpis} />
         {/* Pinned: the nav scrolls above it, these stay put (Kyle 12/5, 12/8) */}
         <FocusBar isAdmin={isAdmin} />
         <DeskAwayButton />

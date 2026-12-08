@@ -18,13 +18,13 @@ import { OutboxNavBadge } from "./OutboxNavBadge";
  * The v1 nav is untouched — this is rendered alongside it and swapped by CSS.
  */
 
-interface Item { label: string; href: string; icon: string; adminOnly?: boolean; hint?: string }
+interface Item { label: string; href: string; icon: string; adminOnly?: boolean; hint?: string; kpi?: boolean }
 interface Group { key: string; title: string; items: Item[]; adminOnly?: boolean; collapsedByDefault?: boolean }
 
 const GROUPS: Group[] = [
   { key: "dashboard", title: "Dashboard", items: [
     { label: "Scoreboard", href: "/scoreboard", icon: "trophy" },
-    { label: "Rep KPIs", href: "/kpi", icon: "trend", adminOnly: true, hint: "admin preview" },
+    { label: "Rep KPIs", href: "/kpi", icon: "trend", kpi: true }, // admins always; reps once kpi.rep_visible (shown as "My KPIs")
   ] },
   { key: "today", title: "Today", items: [
     { label: "Dialer", href: "/dialer", icon: "phone" },
@@ -74,11 +74,16 @@ const GROUPS: Group[] = [
   ] },
 ];
 
-export function SideNavV2({ active, isAdmin }: { active: string; isAdmin: boolean }) {
+export function SideNavV2({ active, isAdmin, repKpis = false }: { active: string; isAdmin: boolean; repKpis?: boolean }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const inputRef = useRef<HTMLInputElement>(null);
-  const groups = useMemo(() => GROUPS.filter((g) => !g.adminOnly || isAdmin).map((g) => ({ ...g, items: g.items.filter((i) => !i.adminOnly || isAdmin) })).filter((g) => g.items.length), [isAdmin]);
+  const groups = useMemo(() => GROUPS.filter((g) => !g.adminOnly || isAdmin).map((g) => ({
+    ...g,
+    items: g.items
+      .filter((i) => (i.kpi ? isAdmin || repKpis : !i.adminOnly || isAdmin))
+      .map((i) => (i.kpi && !isAdmin ? { ...i, label: "My KPIs" } : i)),
+  })).filter((g) => g.items.length), [isAdmin, repKpis]);
 
   useEffect(() => {
     const next: Record<string, boolean> = {};

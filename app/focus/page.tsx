@@ -12,7 +12,8 @@ export default async function FocusPage() {
   if (!user) redirect("/login");
   if (user.role !== "admin") {
     const { data } = await supabaseAdmin().from("rep_activity_config").select("config").eq("id", true).maybeSingle();
-    if (!(data?.config as any)?.rep_focus_enabled) redirect("/scoreboard");
+    const c = (data?.config as any) ?? {};
+    if (!c.rep_focus_enabled && !c.kpi?.rep_visible) redirect("/scoreboard");
   }
   return (
     <AppShell active="/focus" user={{ name: user.repName ?? user.email, role: user.role }}>

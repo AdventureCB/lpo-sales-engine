@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   const { data: cfgRow } = await db.from("rep_activity_config").select("config").eq("id", true).maybeSingle();
   const cfg = (cfgRow?.config as any) ?? {};
-  const enabled = !!cfg.rep_focus_enabled;
+  const enabled = !!cfg.rep_focus_enabled || !!cfg.kpi?.rep_visible; // the KPI "reps can see" switch covers Focus too
   const target = Number(cfg.productive_pct ?? 80) / 100;
   const callHours = Number(cfg.kpi_hours ?? 4);
   const p = req.nextUrl.searchParams;

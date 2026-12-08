@@ -19,11 +19,22 @@ async function allowed(req: Request) {
   const u = await getSessionUser();
   return !!u && u.role === "admin";
 }
+/** GET: admins (or cron) see everyone; a rep sees their own card once kpi.rep_visible is on. */
+async function readerScope(req: Request, db: ReturnType<typeof supabaseAdmin>): Promise<{ ok: true; repId: string | null; isAdmin: boolean } | { ok: false }> {
+  if (isAuthorizedCron(req)) return { ok: true, repId: null, isAdmin: true };
+  const u = await getSessionUser();
+  if (!u) return { ok: false };
+  if (u.role === "admin") return { ok: true, repId: null, isAdmin: true };
+  const cfg = await kpiConfig(db);
+  if (!cfg.rep_visible || !u.repId) return { ok: false };
+  return { ok: true, repId: u.repId, isAdmin: false };
+}
 const shiftMonth = (m: string, n: number) => { const [y, mo] = m.split("-").map(Number); const d = new Date(Date.UTC(y, mo - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 
 export async function GET(req: NextRequest) {
-  if (!(await allowed(req))) return NextResponse.json({ error: "admin only" }, { status: 403 });
   const db = supabaseAdmin();
+  const scope = await readerScope(req, db);
+  if (!scope.ok) return NextResponse.json({ error: "admin only" }, { status: 403 });
   const thisMonth = laToday().slice(0, 7);
   const month = /^\d{4}-\d{2}$/.test(req.nextUrl.searchParams.get("month") ?? "") ? req.nextUrl.searchParams.get("month")! : thisMonth;
   const live = await computeRepKpis(db, month);
@@ -38,7 +49,8 @@ export async function GET(req: NextRequest) {
   const { data: snaps2 } = await db.from("rep_kpi_monthly").select("rep_id, month, data").in("month", months.map((m) => `${m}-01`));
   for (const m of months) history.push({ month: m, reps: (snaps2 ?? []).filter((s) => s.month.startsWith(m)).map((s) => s.data as RepKpis) });
   const { data: reps } = await db.from("reps").select("id, name").eq("active", true);
-  return NextResponse.json({ ...live, isCurrent: month === thisMonth, bounds: monthBounds(month), history, repNames: Object.fromEntries((reps ?? []).map((r) => [r.id, r.name])) });
+  const only = (xs: RepKpis[]) => (scope.repId ? xs.filter((r) => r.repId === scope.repId) : xs);
+  return NextResponse.json({ ...live, reps: only(live.reps), isCurrent: month === thisMonth, bounds: monthBounds(month), history: history.map((h) => ({ ...h, reps: only(h.reps) })), repNames: Object.fromEntries((reps ?? []).map((r) => [r.id, r.name])), isAdmin: scope.isAdmin });
 }
 
 export async function POST(req: NextRequest) {
@@ -61,7 +73,8 @@ export async function POST(req: NextRequest) {
     const patch = Object.fromEntries(Object.entries(body.config).filter(([k]) => allowedKeys.includes(k)));
     const cur = await kpiConfig(db);
     const { data: row } = await db.from("rep_activity_config").select("config").eq("id", true).maybeSingle();
-    const config = { ...((row?.config as Record<string, unknown>) ?? {}), kpi: { ...cur, ...patch } };
+    // "Reps can see their own scorecard" is the master switch: it also turns on My Focus for reps.
+    const config = { ...((row?.config as Record<string, unknown>) ?? {}), kpi: { ...cur, ...patch }, ...(patch.rep_visible !== undefined ? { rep_focus_enabled: !!patch.rep_visible } : {}) };
     await db.from("rep_activity_config").update({ config }).eq("id", true);
     return NextResponse.json({ ok: true, kpi: config.kpi });
   }

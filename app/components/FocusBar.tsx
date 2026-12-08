@@ -48,7 +48,8 @@ export function FocusBar({ isAdmin }: { isAdmin: boolean }) {
     return () => { evs.forEach((e) => window.removeEventListener(e, bump)); clearInterval(iv); };
   }, [hasRep, f?.enabled, f?.previewing, away, nudge]);
 
-  const show = isAdmin || (hasRep && !!f?.enabled);
+  // Admin preview only while reps can't see it; once reps have it, the bar is theirs alone (Kyle 12/8).
+  const show = isAdmin ? !!f && !f.enabled : hasRep && !!f?.enabled;
   if (!show || !f) return null;
   const p = f.today?.productivePct ?? null;
   const color = p == null ? "var(--text-3)" : p >= f.target ? "var(--good)" : p >= f.target - 0.15 ? "var(--warn)" : "var(--crit)";

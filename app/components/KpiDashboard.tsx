@@ -29,7 +29,7 @@ const pct = (v: number | null, d = 0) => (v == null ? "—" : `${v.toFixed(d)}%`
 const monthLabel = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString([], { month: "long", year: "numeric", timeZone: "UTC" });
 const shiftMonth = (m: string, n: number) => { const [y, mo] = m.split("-").map(Number); return new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7); };
 
-export function KpiDashboard() {
+export function KpiDashboard({ isAdmin = true }: { isAdmin?: boolean }) {
   const [month, setMonth] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }).slice(0, 7));
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -54,7 +54,7 @@ export function KpiDashboard() {
   return (
     <div>
       <div className="viewhead" style={{ alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <h1>🎯 Rep KPIs</h1>
+        <h1>🎯 {isAdmin ? "Rep KPIs" : "My KPIs"}</h1>
         <div style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto" }}>
           <button className="btn ghost" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
           <b style={{ minWidth: 150, textAlign: "center" }}>{monthLabel(month)}</b>
@@ -66,11 +66,11 @@ export function KpiDashboard() {
         <b> Lead handling</b>: {cfg?.attempt_target ?? 80}% of their leads attempted / {cfg?.contact_target ?? 20}% contacted, with their share of the month's leads shown alongside.
         <b> Call reviews</b>: average scorecard ≥ {cfg?.review_min ?? 3} / 5.{data ? ` Through ${data.asOf}.` : ""}
       </p>
-      {cfg && (
+      {cfg && isAdmin && (
         <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", fontSize: 13, color: "var(--text-2)", margin: "-4px 0 16px" }}>
           <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <input type="checkbox" checked={cfg.rep_visible} disabled={busy} onChange={(e) => void saveConfig({ rep_visible: e.target.checked })} />
-            Reps can see their own scorecard {cfg.rep_visible ? "(ON)" : "(off — admin only)"}
+            Reps can see their own scorecard + My Focus {cfg.rep_visible ? "(ON — admins no longer get the sidebar Focus bar)" : "(off — admin only)"}
           </label>
           <span style={{ color: "var(--text-3)" }}>Thresholds: engagement {cfg.engagement_good}/{cfg.engagement_bad} · attempts {cfg.attempt_target}% · contacts {cfg.contact_target}% · reviews ≥{cfg.review_min}</span>
         </div>
@@ -80,7 +80,7 @@ export function KpiDashboard() {
 
       {data && (
         <>
-          <div className="viewsub" style={{ marginBottom: 10 }}>Team: {data.team.units} units · {usd(data.team.revenueCents)} · {data.team.leads} leads ({data.team.leads ? Math.round((100 * data.team.attempted) / data.team.leads) : 0}% attempted, {data.team.leads ? Math.round((100 * data.team.contacted) / data.team.leads) : 0}% contacted)</div>
+          {isAdmin && <div className="viewsub" style={{ marginBottom: 10 }}>Team: {data.team.units} units · {usd(data.team.revenueCents)} · {data.team.leads} leads ({data.team.leads ? Math.round((100 * data.team.attempted) / data.team.leads) : 0}% attempted, {data.team.leads ? Math.round((100 * data.team.contacted) / data.team.leads) : 0}% contacted)</div>}
           {data.reps.map((r) => {
             const g = editGoals[r.repId] ?? { units: r.sales.unitGoal?.toString() ?? "", revenue: r.sales.revenueGoalCents != null ? String(Math.round(r.sales.revenueGoalCents / 100)) : "" };
             const dirty = !!editGoals[r.repId];
@@ -100,11 +100,11 @@ export function KpiDashboard() {
                       {r.sales.unitGoal == null && r.sales.revenueGoalCents == null ? "No goal set" : <>Goal {r.sales.unitGoal ?? "—"} units or {r.sales.revenueGoalCents != null ? usd(r.sales.revenueGoalCents) : "—"}{r.sales.pctOfGoal != null ? ` · ${Math.round(r.sales.pctOfGoal * 100)}% there` : ""}{r.sales.goalMonth && !r.sales.goalMonth.startsWith(month) ? ` (carried from ${r.sales.goalMonth.slice(0, 7)})` : ""}</>}
                     </div>
                     <Link className="kpi-link" href={`/kpi/sales?rep=${r.repId}&month=${month}`}>Deposits & confirmed this month →</Link>
-                    <div className="kpi-goal">
+                    {isAdmin && <div className="kpi-goal">
                       <input className="vmsel" placeholder="units" inputMode="numeric" value={g.units} onChange={(e) => setEditGoals((s) => ({ ...s, [r.repId]: { ...g, units: e.target.value } }))} />
                       <input className="vmsel" placeholder="$ revenue" inputMode="numeric" value={g.revenue} onChange={(e) => setEditGoals((s) => ({ ...s, [r.repId]: { ...g, revenue: e.target.value } }))} />
                       <button className={`btn ${dirty ? "primary" : "ghost"}`} disabled={busy || !dirty} onClick={() => void saveGoal(r)}>Set {monthLabel(month).split(" ")[0]} goal</button>
-                    </div>
+                    </div>}
                   </div>
                   {/* 2. Engagement */}
                   <div className="kpi-tile" style={{ ["--kpi" as any]: COLOR[r.engagement.status] }}>
