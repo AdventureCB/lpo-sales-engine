@@ -218,7 +218,11 @@ export function GoalsView() {
                   <div className="goal-sub" style={{ borderBottom: 0, paddingBottom: 0 }}>
                     <div className="goal-k">Conversion by source · leads from {mon(cw.from)}–{mon(cw.to)}</div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-                      {(inf.sourceMix as any[]).slice(0, 9).map((s) => <span key={s.source} className="tx-chip" style={{ padding: "3px 9px", fontSize: 12.5 }}>{s.source} <b>{pct(s.p, 1)}</b> <span style={{ color: "var(--text-3)" }}>· {s.leads} leads</span></span>)}
+                      {(inf.sourceMix as any[]).slice(0, 10).map((s) => (
+                        <span key={s.source} className="tx-chip" style={{ padding: "3px 9px", fontSize: 12.5 }} title={`${s.won} sold of ${s.leads} leads so far · average lead age ${s.avgAgeDays} days`}>
+                          {s.source} {s.p == null ? <b style={{ color: "var(--text-3)" }}>too new to rate ({s.won}/{s.leads}, ~{s.avgAgeDays}d old)</b> : <b>{pct(s.p, 1)}</b>} <span style={{ color: "var(--text-3)" }}>· {s.leads} leads</span>
+                        </span>
+                      ))}
                     </div>
                   </div>
                 </>

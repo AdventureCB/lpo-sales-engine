@@ -35,7 +35,9 @@ export interface Inferred {
   medianDaysToBuy: number | null;
   lagShares: number[]; // sales by month offset 0,1,2,3+
   lagDays: { d: number; f: number }[]; // cumulative share of eventual sales by days since lead
-  sourceMix: { source: string; leads: number; won: number; p: number; share: number }[];
+  // Per source over the conversion window: maturity-adjusted like the cohorts. p is null when the source is
+  // too new to rate (not enough lead-days of maturity) — shown as "too new", never the team rate.
+  sourceMix: { source: string; leads: number; won: number; p: number | null; share: number; avgAgeDays: number; maturity: number }[];
   reps: { repId: string; name: string; pd: number | null; leads: number; won: number; p: number; maxUnitsMonth: number; avgUnitsMonth: number; leadsPerMonth: number; routingShare: number | null }[];
   nonCamperMonthlyCents: number; nonCamperSdCents: number;
   nonRepUnitsMonthly: number;
@@ -164,9 +166,22 @@ export async function inferDefaults(db: SupabaseClient, month: string): Promise<
   const conversion = winLeads >= 200 ? winProj / winLeads : conversionMature;
   // Source mix (last 6 months of qualifying leads) with per-source conversion from mature leads.
   const recentQual = qual.filter((d) => Date.parse(d.created) >= Date.parse(sixAgo) && Date.parse(d.created) < Date.parse(startIso));
-  const bySrc = new Map<string, { leads: number; matureLeads: number; won: number }>();
-  for (const d of recentQual) { const s = d.deal_sources?.name ?? "(none)"; const c = bySrc.get(s) ?? { leads: 0, matureLeads: 0, won: 0 }; c.leads++; if (Date.parse(d.created) < matureCut) { c.matureLeads++; if (d.status === "won") c.won++; } bySrc.set(s, c); }
-  const sourceMix = [...bySrc.entries()].map(([source, c]) => ({ source, leads: c.leads, won: c.won, p: c.matureLeads ? c.won / c.matureLeads : conversion, share: recentQual.length ? c.leads / recentQual.length : 0 })).sort((a, b) => b.leads - a.leads);
+  const bySrc = new Map<string, { leads: number; won: number; projWins: number; matSum: number; ageSum: number }>();
+  for (const d of recentQual) {
+    const s = d.deal_sources?.name ?? "(none)";
+    const c = bySrc.get(s) ?? { leads: 0, won: 0, projWins: 0, matSum: 0, ageSum: 0 };
+    const age = Math.max(0, (asOfMs - Date.parse(d.created)) / 86_400_000);
+    const mat = Math.max(0.15, F(age));
+    c.leads++; c.matSum += mat; c.ageSum += age;
+    if (d.status === "won" && d.sold) { c.won++; c.projWins += 1 / mat; }
+    bySrc.set(s, c);
+  }
+  const sourceMix = [...bySrc.entries()].map(([source, c]) => ({
+    source, leads: c.leads, won: c.won, share: recentQual.length ? c.leads / recentQual.length : 0,
+    avgAgeDays: Math.round(c.ageSum / Math.max(1, c.leads)), maturity: c.matSum / Math.max(1, c.leads),
+    // Rate only once the source has ≥ 25 "mature-equivalent" leads; otherwise it is too new to say.
+    p: c.matSum >= 25 ? Math.min(1, c.projWins / c.leads) : null,
+  })).sort((a, b) => b.leads - a.leads);
   // Per rep: conversion on their mature leads, capacity from months with sales.
   const unitsByRepMonth = new Map<string, Map<string, number>>();
   for (const d of wonAll as any[]) { const pd = String(d.owner_pipedrive_id ?? ""); const m = laMonth(d.sold_at ?? d.won_at); if (m >= month) continue; const mm = unitsByRepMonth.get(pd) ?? new Map(); mm.set(m, (mm.get(m) ?? 0) + 1); unitsByRepMonth.set(pd, mm); }
