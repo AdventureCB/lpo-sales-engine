@@ -33,7 +33,10 @@ export async function GET(req: NextRequest) {
     counts[r.event_name][r.status] = (counts[r.event_name][r.status] ?? 0) + 1;
     for (const k of r.match_keys ?? []) keyCoverage[k] = (keyCoverage[k] ?? 0) + 1;
   }
-  return NextResponse.json({ configured: capiConfigured(), dataset: DATASET_ID(), testCode: !!process.env.META_CAPI_TEST_CODE, counts, keyCoverage, sentTotal: (rows ?? []).filter((r) => r.status === "sent").length, lastFailure: lastFail ?? null });
+  // Shape of the token WITHOUT revealing it: length, first/last 3 chars, and whether it carries whitespace or quotes (the usual paste faults).
+  const tok = process.env.META_CAPI_TOKEN ?? "";
+  const tokenShape = tok ? { length: tok.length, head: tok.slice(0, 3), tail: tok.slice(-3), hasWhitespace: /\s/.test(tok), hasQuotes: /["']/.test(tok), nonAscii: /[^\x21-\x7e]/.test(tok) } : null;
+  return NextResponse.json({ tokenShape, configured: capiConfigured(), dataset: DATASET_ID(), testCode: !!process.env.META_CAPI_TEST_CODE, counts, keyCoverage, sentTotal: (rows ?? []).filter((r) => r.status === "sent").length, lastFailure: lastFail ?? null });
 }
 
 export async function POST(req: NextRequest) {
