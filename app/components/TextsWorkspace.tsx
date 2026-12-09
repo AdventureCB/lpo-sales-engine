@@ -23,8 +23,9 @@ interface Thread {
   phone: string; lastAt: string; lastBody: string | null; lastDirection: string | null; awaitingReply: boolean; unread: boolean;
   done: boolean; doneAt: string | null; favorite: boolean; lastInboundAt: string | null; snoozedUntil?: string | null;
   count: number; contactName: string | null; crmDealId: string | null; dealTitle: string | null;
-  promised?: boolean; campaignReply?: boolean; aiTemperature?: string | null;
+  promised?: boolean; campaignReply?: boolean; aiTemperature?: string | null; ownerVersion?: string | null;
 }
+const ownerChip = (v: string | null | undefined) => (v ? <span className="tx-chip owner" title="Camper owner (Demo Finder data)">🚙 {v === "both" ? "V1+V2" : v.toUpperCase()} owner</span> : null);
 type Filt = "" | "unanswered1h" | "campaign" | "hot";
 interface Ctx {
   contact: { id: string; name: string | null; first?: string | null; dnc: boolean; smsConsent: string | null; tzOffset?: number | null; email?: string | null } | null;
@@ -36,6 +37,7 @@ interface Ctx {
   quote?: { quote_number: string | null; ops_stage: string | null; total_cents: number | null; subtotal_cents: number | null; link: string | null; paid_cents: number } | null;
   profile?: { summary: string | null; nextAction: string | null; tags: string[] | null } | null;
   links?: { booking: string; savedBuilds: string[]; ownerFirst: string } | null;
+  owner?: { name: string | null; version: string | null; order: string | null; orderAt: string | null; city: string | null; state: string | null } | null;
 }
 interface Assist { summary: string | null; intent: string | null; temperature: string; replies: string[] }
 
@@ -216,6 +218,7 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
                       <span className="tx-preview">{t.lastDirection === "outgoing" ? <span className="tx-you">You: </span> : null}{t.lastBody ?? "(photo)"}</span>
                     </div>
                     <div className="tx-row3">
+                      {ownerChip(t.ownerVersion)}
                       {t.dealTitle && <span className="tx-chip">{t.dealTitle.slice(0, 28)}</span>}
                       {t.favorite && <span className="tx-chip gold">★</span>}
                       {t.promised && s.key !== "promised" && <span className="tx-chip warn" title="Your last text sounds like a promise and nothing has gone out since">📌 promised</span>}
@@ -258,7 +261,7 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
                 <div className="tx-avatar lg" style={{ background: `hsl(${hue(open)} 45% 32%)` }}>{initials(current?.contactName ?? ctx?.contact?.name ?? null, open)}</div>
                 <div style={{ minWidth: 0 }}>
                   <div className="tx-chat-name">{current?.contactName ?? ctx?.contact?.name ?? open}</div>
-                  <div className="tx-chat-sub">{open}{ctx?.contact?.tzOffset != null ? ` · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: undefined })} your time` : ""}{ctx?.deal?.stage ? ` · ${ctx.deal.stage}` : ""}</div>
+                  <div className="tx-chat-sub">{open}{current?.ownerVersion || ctx?.owner ? ` · 🚙 ${(current?.ownerVersion ?? ctx?.owner?.version ?? "").toUpperCase()} owner${ctx?.owner?.order ? ` ${ctx.owner.order}` : ""}` : ""}{ctx?.contact?.tzOffset != null ? ` · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: undefined })} your time` : ""}{ctx?.deal?.stage ? ` · ${ctx.deal.stage}` : ""}</div>
                 </div>
                 <div className="tx-chat-actions">
                   {current && <button className="btn ghost" onClick={() => setFav(current, !current.favorite)} title="Favorite">{current.favorite ? "★" : "☆"}</button>}
@@ -306,7 +309,8 @@ export function TextsWorkspace({ isAdmin }: { isAdmin: boolean }) {
             {assist?.summary && <div className="tx-card tx-summary"><div className="tx-card-h">Where this stands</div>{assist.summary}</div>}
             <div className="tx-card">
               <div className="tx-card-h">Contact</div>
-              <div className="tx-kv"><b>{ctx.contact?.name ?? "Unknown number"}</b></div>
+              <div className="tx-kv"><b>{ctx.contact?.name ?? ctx.owner?.name ?? "Unknown number"}</b></div>
+              {ctx.owner && <div className="tx-kv">🚙 {ctx.owner.version === "both" ? "V1 + V2" : (ctx.owner.version ?? "").toUpperCase()} camper owner{ctx.owner.order ? ` · order ${ctx.owner.order}` : ""}{ctx.owner.orderAt ? ` · ${new Date(ctx.owner.orderAt).toLocaleDateString([], { month: "short", year: "numeric" })}` : ""}{ctx.owner.city ? ` · ${ctx.owner.city}, ${ctx.owner.state ?? ""}` : ""}</div>}
               {ctx.contact?.email && <div className="tx-kv">{ctx.contact.email}</div>}
               {ctx.contact?.dnc && <div className="tx-kv" style={{ color: "var(--crit)", fontWeight: 700 }}>DNC — do not contact</div>}
               {ctx.contact?.smsConsent === "opted_out" && <div className="tx-kv" style={{ color: "var(--crit)" }}>Texted STOP</div>}

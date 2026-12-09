@@ -92,6 +92,7 @@ export async function GET(req: NextRequest) {
       rep: c.rep_id ? repName.get(c.rep_id) ?? null : (c.raw as any)?.line ? `${(c.raw as any).line} line` : null,
       peer,
       contactName: contact?.contact_name ?? null,
+      ownerVersion: contact?.owner_version ?? null,
       crmDealId: dealId,
       dealTitle,
       disposition: c.disposition,

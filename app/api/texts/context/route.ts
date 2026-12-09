@@ -17,14 +17,25 @@ export async function GET(req: NextRequest) {
   if (!phone) return NextResponse.json({ error: "phone required" }, { status: 400 });
   const db = supabaseAdmin();
 
-  const { data: contact } = await db.from("crm_contacts").select("id, name, first_name, emails, phones, dnc, sms_consent, tz_offset").contains("phones", JSON.stringify([{ e164: phone }])).limit(1).maybeSingle();
-  if (!contact) return NextResponse.json({ contact: null, deal: null });
+  const [{ data: contactHit }, { data: ownerRows }] = await Promise.all([
+    db.from("crm_contacts").select("id, name, first_name, emails, phones, dnc, sms_consent, tz_offset").contains("phones", JSON.stringify([{ e164: phone }])).limit(1).maybeSingle(),
+    db.rpc("owner_by_phone", { p_phone: phone }),
+  ]);
+  const ownerRow = Array.isArray(ownerRows) ? ownerRows[0] : null;
+  // Camper owner (Demo Finder data): shown in the rail even when the CRM has no contact for this number.
+  let contact = contactHit;
+  if (!contact && ownerRow?.contact_id) {
+    const { data } = await db.from("crm_contacts").select("id, name, first_name, emails, phones, dnc, sms_consent, tz_offset").eq("id", ownerRow.contact_id).maybeSingle();
+    contact = data;
+  }
+  const owner = ownerRow ? { name: ownerRow.name, version: ownerRow.version, order: ownerRow.camper_order_name, orderAt: ownerRow.camper_order_at, city: ownerRow.city, state: ownerRow.state } : null;
+  if (!contact) return NextResponse.json({ contact: null, deal: null, owner });
 
   const pinned = req.nextUrl.searchParams.get("deal");
   let dealQ = db.from("crm_deals").select("id, title, status, value_cents, truck_model, owner_email, owner_pipedrive_id, created_at, stage_id, source_id, crm_stages ( name ), deal_sources ( name )").eq("contact_id", contact.id);
   dealQ = pinned ? dealQ.eq("id", pinned) : dealQ.order("status", { ascending: true }).order("updated_at", { ascending: false });
   const { data: deal } = await dealQ.limit(1).maybeSingle();
-  if (!deal) return NextResponse.json({ contact: { id: contact.id, name: contact.name, dnc: contact.dnc, smsConsent: contact.sms_consent }, deal: null });
+  if (!deal) return NextResponse.json({ contact: { id: contact.id, name: contact.name, dnc: contact.dnc, smsConsent: contact.sms_consent }, deal: null, owner });
 
   const d: any = deal;
   const [{ data: ownerRep }, { data: tasks }, { data: lastCall }, { data: enr }, { data: quotes }, { data: lastReview }, links] = await Promise.all([
@@ -40,6 +51,7 @@ export async function GET(req: NextRequest) {
   const rv: any = lastReview?.review ?? null;
 
   return NextResponse.json({
+    owner,
     contact: { id: contact.id, name: contact.name, first: contact.first_name, dnc: contact.dnc, smsConsent: contact.sms_consent, tzOffset: contact.tz_offset, email: ((contact.emails as any[]) ?? []).find((e) => e.primary)?.value ?? ((contact.emails as any[]) ?? [])[0]?.value ?? null },
     deal: {
       id: d.id, title: d.title, status: d.status, value: d.value_cents, truck: d.truck_model, stage: d.crm_stages?.name ?? null, source: d.deal_sources?.name ?? null,

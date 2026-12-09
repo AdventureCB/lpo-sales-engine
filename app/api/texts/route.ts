@@ -80,6 +80,7 @@ export async function GET(req: Request) {
         unread: Boolean(t.awaiting_reply) && (!readAt || t.last_at > readAt),
         count: t.msg_count,
         contactName: c?.contact_name ?? null,
+        ownerVersion: c?.owner_version ?? null, // camper owner (Demo Finder data): V1 / V2 / both
         crmDealId: c?.crm_deal_id ?? null,
         dealTitle: c?.deal_title ?? null,
       };

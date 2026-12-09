@@ -554,6 +554,7 @@ main:has(.tx-workspace) { max-width: none; padding-top: 18px; padding-bottom: 18
 .tx-chip { font-size: 11px; color: var(--text-3); border: 1px solid var(--border-soft); border-radius: 6px; padding: 0 6px; white-space: nowrap; }
 .tx-chip.gold { color: #f5b301; border-color: rgba(245, 179, 1, 0.4); }
 .tx-chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.tx-chip.owner { color: #7dd3fc; border-color: rgba(125, 211, 252, 0.4); }
 .tx-chip.hot { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 /* Email inbox (reuses the texts workspace shell) */
 .ib-msg { border: 1px solid var(--border-soft); border-radius: 12px; padding: 10px 12px; background: var(--surface-2); max-width: 92%; }

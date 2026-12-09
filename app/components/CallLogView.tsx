@@ -16,6 +16,7 @@ interface CallEntry {
   rep: string | null;
   peer: string | null;
   contactName: string | null;
+  ownerVersion?: string | null;
   crmDealId: string | null;
   dealTitle: string | null;
   disposition: string | null;
@@ -160,6 +161,9 @@ export function CallLogView({ isAdmin = false }: { isAdmin?: boolean }) {
                   </b>
                   {c.contactName && c.peer && (
                     <span style={{ color: "var(--text-3)", marginLeft: 8, fontSize: 13 }}>{c.peer}</span>
+                  )}
+                  {c.ownerVersion && (
+                    <span className="tx-chip owner" style={{ marginLeft: 8, verticalAlign: 1 }} title="Camper owner (Demo Finder data)">🚙 {c.ownerVersion === "both" ? "V1+V2" : c.ownerVersion.toUpperCase()} owner</span>
                   )}
                 </span>
                 <span style={{ color: "var(--text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

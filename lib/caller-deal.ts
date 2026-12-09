@@ -48,12 +48,20 @@ export async function resolveCallerDeal(
   peerE164: string,
   repId: string | null
 ): Promise<{ contactId: string; dnc: boolean; dealId: string | null; pipedriveDealId: number | null } | null> {
-  const { data: contacts } = await db
+  let { data: contacts } = await db
     .from("crm_contacts")
     .select("id, dnc")
     .contains("phones", JSON.stringify([{ e164: peerE164 }]))
     .limit(10);
-  if (!contacts?.length) return null;
+  if (!contacts?.length) {
+    // Camper owner whose CRM contact doesn't carry this number yet (Demo Finder data).
+    const { data: owner } = await db.rpc("owner_by_phone", { p_phone: peerE164 });
+    const cid = Array.isArray(owner) ? owner[0]?.contact_id : null;
+    if (!cid) return null;
+    const { data: viaOwner } = await db.from("crm_contacts").select("id, dnc").eq("id", cid).limit(1);
+    contacts = viaOwner;
+    if (!contacts?.length) return null;
+  }
   const ids = contacts.map((c) => c.id);
   const dnc = contacts.some((c) => Boolean((c as any).dnc));
 
