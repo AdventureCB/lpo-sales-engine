@@ -46,6 +46,6 @@ export async function POST(req: NextRequest) {
   try { body = await req.json(); } catch {}
   if (!body.test) return NextResponse.json({ error: "nothing to do" }, { status: 400 });
   const { user_data } = buildUserData({ id: "capi-test", name: "Test Lead", emails: [{ value: "test@lonepeakoverland.com" }], phones: [{ e164: "+15555550100" }] });
-  const r = await sendBatch([{ event_name: "Lead", event_time: Math.floor(Date.now() / 1000), event_id: `test:${Date.now()}`, action_source: "system_generated", user_data, custom_data: { lead_event_source: "LPO Sales Engine", event_source: "crm", lead_stage: "test" } }], { testCode: body.testCode ?? null });
+  const r = await sendBatch([{ event_name: "LeadContacted", event_time: Math.floor(Date.now() / 1000), event_id: `test:${Date.now()}`, action_source: "website", event_source_url: "https://lonepeakoverland.com", user_data, custom_data: { lead_event_source: "LPO Sales Engine", event_source: "crm", lead_stage: "test" } }], { testCode: body.testCode ?? null });
   return NextResponse.json({ ok: r.ok, status: r.status, body: r.body });
 }

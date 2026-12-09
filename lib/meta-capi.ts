@@ -50,7 +50,7 @@ export function buildUserData(contact: { id: string; name?: string | null; first
   return { user_data: u, keys };
 }
 
-export interface CapiEvent { event_name: string; event_time: number; event_id: string; action_source: "system_generated"; user_data: UserData; custom_data?: Record<string, unknown>; event_source_url?: string }
+export interface CapiEvent { event_name: string; event_time: number; event_id: string; action_source: "website" | "system_generated"; user_data: UserData; custom_data?: Record<string, unknown>; event_source_url?: string }
 
 export async function sendBatch(events: CapiEvent[], opts: { testCode?: string | null } = {}): Promise<{ ok: boolean; status: number; body: any }> {
   const token = envOptional("META_CAPI_TOKEN");
@@ -63,13 +63,24 @@ export async function sendBatch(events: CapiEvent[], opts: { testCode?: string |
   return { ok: res.ok, status: res.status, body };
 }
 
-const STAGE_EVENT: Record<string, { name: string; lead_stage: string }> = {
-  Lead: { name: "Lead", lead_stage: "new" },
-  Contacted: { name: "Contacted", lead_stage: "contacted" },
-  Deposit: { name: "Deposit", lead_stage: "deposit" },
-  Purchase: { name: "Purchase", lead_stage: "won" },
-  Lost: { name: "Lost", lead_stage: "lost" },
+// Website-lead model (12/9): Meta's CRM / Conversion Leads program needs Instant
+// Forms lead_ids, which website leads don't have. So CRM stages go out as
+// WEBSITE events under custom names — never the standard Lead / Purchase the
+// Shopify pixel already fires (that would double-count leads and revenue).
+// Ads optimise on a Custom Conversion built from one of these.
+const STAGE_EVENT: Record<string, { name: string; lead_stage: string } | null> = {
+  Lead: null, // the pixel's Lead on form submit covers it
+  Contacted: { name: "LeadContacted", lead_stage: "contacted" },
+  Deposit: { name: "DepositPlaced", lead_stage: "deposit" },
+  Purchase: { name: "CamperPurchase", lead_stage: "won" },
+  Lost: { name: "LeadLost", lead_stage: "lost" },
 };
+const SITE = "https://lonepeakoverland.com";
+function sourceUrl(attribution: any): string {
+  const lp = attribution?.first?.lp ?? attribution?.last?.lp;
+  if (typeof lp === "string" && lp) return lp.startsWith("http") ? lp.split("?")[0] : `${SITE}${lp.startsWith("/") ? "" : "/"}${lp.split("?")[0]}`;
+  return SITE;
+}
 
 /** Find new funnel transitions, queue them, and send everything pending. */
 export async function syncFunnelEvents(db: SupabaseClient, opts: { lookbackDays?: number; dryRun?: boolean; max?: number } = {}): Promise<{ queued: number; sent: number; failed: number; skipped: number; sample?: unknown; error?: string }> {
@@ -127,9 +138,10 @@ export async function syncFunnelEvents(db: SupabaseClient, opts: { lookbackDays?
       const { user_data, keys } = buildUserData(c, ownerByContact.get(e.contact_id) ?? null);
       if (!user_data.em && !user_data.ph && !user_data.fbc) { await db.from("meta_capi_events").update({ status: "skipped", response: { reason: "no match keys" }, match_keys: keys }).eq("event_id", e.event_id); out.skipped++; continue; }
       keysById.set(e.event_id, keys);
-      const stage = STAGE_EVENT[e.event_name] ?? { name: e.event_name, lead_stage: e.event_name.toLowerCase() };
+      const stage = e.event_name in STAGE_EVENT ? STAGE_EVENT[e.event_name] : { name: e.event_name, lead_stage: e.event_name.toLowerCase() };
+      if (!stage) { await db.from("meta_capi_events").update({ status: "skipped", response: { reason: "pixel covers this event" } }).eq("event_id", e.event_id); out.skipped++; continue; }
       events.push({
-        event_name: stage.name, event_time: Math.floor(Date.parse(e.event_time) / 1000), event_id: e.event_id, action_source: "system_generated", user_data,
+        event_name: stage.name, event_time: Math.floor(Date.parse(e.event_time) / 1000), event_id: e.event_id, action_source: "website", event_source_url: sourceUrl(c.attribution), user_data,
         custom_data: {
           lead_event_source: "LPO Sales Engine", event_source: "crm", lead_stage: stage.lead_stage,
           ...(e.event_name === "Purchase" || e.event_name === "Deposit" ? { currency: "USD", value: Math.round(Number(e.value_cents ?? 0)) / 100 } : {}),
