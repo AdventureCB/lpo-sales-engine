@@ -36,8 +36,15 @@ All events: `action_source: "system_generated"`, `custom_data.lead_event_source:
 1. Kyle adds `META_CAPI_TOKEN` (and, for the first day, `META_CAPI_TEST_CODE` from Events Manager → Test events) in Vercel → redeploy.
 2. `POST /api/admin/meta-capi {test:true}` → the TestEvent appears in Events Manager within a minute.
 3. `GET /api/cron/meta-capi?lookback=30` → queues and sends the last 30 days of funnel transitions (visible under Test events while the test code is set).
-4. In Events Manager → the dataset → **Lead stages / CRM setup**, map: `Lead` → new lead, `Contacted` → contacted, `Deposit` → qualified/deposit, `Purchase` → converted, `Lost` → disqualified. Choose `Purchase` (or `Deposit`) as the optimisation event for Conversion Leads campaigns.
+4. In Events Manager → the dataset → **Lead stages / CRM setup**, map: `Lead` → new lead, `Contacted` → contacted, `Deposit` → qualified/deposit, `Purchase` → converted, `Lost` → disqualified. Optimise Conversion Leads campaigns for `Contacted` first (enough weekly volume to learn); move to `Purchase` once sales run ≈50/week.
 5. Remove `META_CAPI_TEST_CODE`, redeploy. The 15-minute cron takes it from there.
+
+## Gotchas
+
+- Meta rejects server events whose `event_time` is **older than 7 days** — history before that cannot be backfilled; the sync marks such events `skipped`.
+- The Test Events tab offers no action source for `system_generated`, so CRM events can't be previewed there; verify in the dataset Overview instead.
+- After changing an env var in Vercel, redeploy — an un-redeployed token shows up as `Bad signature` (code 190).
+- Lead-stage mapping in Events Manager is done after the first events arrive.
 
 ## Not yet
 
