@@ -1,4 +1,4 @@
-# Meta Conversions API — CRM funnel events
+# Meta Conversions API — CRM funnel events (website-lead model)
 
 *2026-12-09. Dataset `480114723872013` (Events Manager → the CRM implementation guide Kyle linked).*
 
@@ -8,13 +8,13 @@ Every qualifying lead in the CRM (hot-list imports and pre-existing customers ex
 
 | Event | Fires when | custom_data |
 |---|---|---|
-| `Lead` | deal created | `lead_stage: new` |
-| `Contacted` | first connected call, inbound text, or inbound email after creation | `lead_stage: contacted` |
-| `Deposit` | deal enters *Deposit Placed* / *Confirmation Scheduled* | `lead_stage: deposit`, `value`, `currency` |
-| `Purchase` | deal won — on its **sale date** (`sold_at`, else `won_at`) | `lead_stage: won`, `value`, `currency` |
-| `Lost` | deal lost | `lead_stage: lost` |
+| *(Lead)* | deal created — **not sent**: the Shopify pixel's `Lead` on form submit already covers it | — |
+| `LeadContacted` | first connected call, inbound text, or inbound email after creation | `lead_stage: contacted` |
+| `DepositPlaced` | deal enters *Deposit Placed* / *Confirmation Scheduled* | `lead_stage: deposit`, `value`, `currency` |
+| `CamperPurchase` | deal won — on its **sale date** (`sold_at`, else `won_at`). Not `Purchase`: the pixel fires that on checkout | `lead_stage: won`, `value`, `currency` |
+| `LeadLost` | deal lost | `lead_stage: lost` |
 
-All events: `action_source: "system_generated"`, `custom_data.lead_event_source: "LPO Sales Engine"`, `event_source: "crm"` — the shape Meta's CRM guide asks for.
+All events: `action_source: "website"` with `event_source_url` = the lead's landing page (12/9 — Meta's **CRM / Conversion Leads program only accepts Instant Forms leads with a `lead_id`**; website leads use ordinary website conversion optimisation on a Custom Conversion built from one of these events). `custom_data` keeps `lead_event_source`, `event_source: "crm"`, `lead_stage`.
 
 **Matching (`user_data`, all SHA-256):** email(s), phone(s) in E.164 digits, first/last name, city/state/zip when the contact is a known camper owner, `country`, `external_id` (contact id), and **`fbc`** rebuilt from the stored `fbclid` + click time (`fb.1.<ms>.<fbclid>`). Events with no email, phone or fbc are skipped (not sent). ~1,600 contacts carry an fbclid today.
 
@@ -36,7 +36,7 @@ All events: `action_source: "system_generated"`, `custom_data.lead_event_source:
 1. Kyle adds `META_CAPI_TOKEN` (and, for the first day, `META_CAPI_TEST_CODE` from Events Manager → Test events) in Vercel → redeploy.
 2. `POST /api/admin/meta-capi {test:true}` → the TestEvent appears in Events Manager within a minute.
 3. `GET /api/cron/meta-capi?lookback=30` → queues and sends the last 30 days of funnel transitions (visible under Test events while the test code is set).
-4. In Events Manager → the dataset → **Lead stages / CRM setup**, map: `Lead` → new lead, `Contacted` → contacted, `Deposit` → qualified/deposit, `Purchase` → converted, `Lost` → disqualified. Optimise Conversion Leads campaigns for `Contacted` first (enough weekly volume to learn); move to `Purchase` once sales run ≈50/week.
+4. In Events Manager → **Custom conversions** → create one from `LeadContacted` (and later `CamperPurchase`). In Ads Manager, a Leads campaign with *Website* conversion location → performance goal *Maximise conversions* → that custom conversion. Start with `LeadContacted` (~140/week, enough to learn); `CamperPurchase` once sales run ≈50/week. (Conversion Leads / CRM lead-stage mapping is Instant-Forms-only — not applicable.)
 5. Remove `META_CAPI_TEST_CODE`, redeploy. The 15-minute cron takes it from there.
 
 ## Gotchas
