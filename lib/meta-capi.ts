@@ -77,9 +77,14 @@ export async function syncFunnelEvents(db: SupabaseClient, opts: { lookbackDays?
   // Watermark: newest event we've recorded, minus a safety overlap; first run looks back `lookbackDays`.
   const { data: last } = await db.from("meta_capi_events").select("event_time").order("event_time", { ascending: false }).limit(1).maybeSingle();
   const since = last?.event_time ? new Date(Date.parse(last.event_time) - 6 * 3_600_000).toISOString() : new Date(Date.now() - (opts.lookbackDays ?? 7) * 86_400_000).toISOString();
-  const { data: rows, error } = await db.rpc("capi_funnel_events", { p_since: since });
-  if (error) return { ...out, error: error.message };
-  const candidates = (rows ?? []) as { deal_id: string; contact_id: string; event: string; at: string; value_cents: number | null }[];
+  // PostgREST caps a set-returning RPC at 1000 rows — page it.
+  const candidates: { deal_id: string; contact_id: string; event: string; at: string; value_cents: number | null }[] = [];
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data: rows, error } = await db.rpc("capi_funnel_events", { p_since: since }).range(from, from + 999);
+    if (error) return { ...out, error: error.message };
+    candidates.push(...((rows ?? []) as typeof candidates));
+    if (!rows || rows.length < 1000) break;
+  }
   if (candidates.length) {
     const ids = candidates.map((c) => `${c.event}:${c.deal_id}`);
     const known = new Set<string>();
