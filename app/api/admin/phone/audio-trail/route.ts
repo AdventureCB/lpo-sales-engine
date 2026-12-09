@@ -56,7 +56,8 @@ export async function GET(req: NextRequest) {
   const summary = (c: number) => { const xs = byChan(c); return { utterances: xs.length, firstSpeechAt: xs[0]?.start ?? null, lastSpeechEnd: xs.length ? Math.max(...xs.map((x) => x.end)) : null, speechSeconds: Math.round(xs.reduce((a, x) => a + (x.end - x.start), 0) * 10) / 10 }; };
   return NextResponse.json({
     call: { id: ce.id, direction: ce.direction, started_at: ce.started_at, answered_at: ce.answered_at, completed_at: ce.completed_at, duration_s: ce.duration_s, classification: ce.classification },
-    recording: { duration_s: audioDur || (rec.duration_millis ? rec.duration_millis / 1000 : null), channels: rec.channels, recordingType: rec.recording_type ?? null },
+    recording: { duration_s: audioDur || (rec.duration_millis ? rec.duration_millis / 1000 : null), channels: rec.channels, recordingType: rec.recording_type ?? null, started_at: rec.recording_started_at ?? null, ended_at: rec.recording_ended_at ?? null, source: rec.source ?? null, status: rec.status ?? null },
+    allRecordings: recs.map((r) => ({ id: r.id, started_at: r.recording_started_at, ended_at: r.recording_ended_at, duration_ms: r.duration_millis, channels: r.channels, source: r.source, status: r.status })),
     rep: summary(0), contact: summary(1),
     timeline: utts,
     read: (() => {
