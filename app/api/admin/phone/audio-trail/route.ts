@@ -57,11 +57,17 @@ export async function GET(req: NextRequest) {
   // Batch: ?recent=N → the last N answered outbound calls with a recording, summarised (far-end gaps / tail silence).
   const recent = Number(req.nextUrl.searchParams.get("recent") ?? 0);
   if (recent > 0) {
-    const { data: calls } = await db.from("call_events").select("id, quo_call_id, started_at, duration_s, classification, disposition, rep_id, crm_deal_id, reps:rep_id ( name ), crm_deals:crm_deal_id ( title )").eq("direction", "outgoing").not("answered_at", "is", null).like("quo_call_id", "tx:%").order("started_at", { ascending: false }).limit(Math.min(recent, 60));
+    const { data: calls, error: qErr } = await db.from("call_events").select("id, quo_call_id, started_at, duration_s, classification, disposition, rep_id, crm_deal_id").eq("direction", "outgoing").not("answered_at", "is", null).like("quo_call_id", "tx:%").order("started_at", { ascending: false }).limit(Math.min(recent, 60));
+    if (qErr) return NextResponse.json({ error: qErr.message }, { status: 500 });
+    const [{ data: reps }, { data: deals }] = await Promise.all([
+      db.from("reps").select("id, name"),
+      db.from("crm_deals").select("id, title").in("id", [...new Set((calls ?? []).map((c) => c.crm_deal_id).filter(Boolean))] as string[]),
+    ]);
+    const repName = new Map((reps ?? []).map((r) => [r.id, r.name])), dealTitle = new Map((deals ?? []).map((d) => [d.id, d.title]));
     const out: any[] = [];
     for (const c of calls ?? []) {
       const a = await analyse(String(c.quo_call_id).replace(/^tx:/, ""));
-      out.push({ id: c.id, at: c.started_at, rep: (c as any).reps?.name ?? null, deal: (c as any).crm_deals?.title ?? null, callS: c.duration_s, classification: c.classification, disposition: c.disposition, ...("error" in a ? { error: a.error } : { recS: a.recording.duration_s, contact: a.contact, repSpeech: a.rep.speechSeconds, words: a.timeline.filter((u: any) => u.channel === 1).map((u: any) => `${u.start}-${u.end} ${u.text.slice(0, 50)}`) }) });
+      out.push({ id: c.id, at: c.started_at, rep: repName.get(c.rep_id) ?? null, deal: dealTitle.get(c.crm_deal_id) ?? null, callS: c.duration_s, classification: c.classification, disposition: c.disposition, ...("error" in a ? { error: a.error } : { recS: a.recording.duration_s, contact: a.contact, repSpeech: a.rep.speechSeconds, words: a.timeline.filter((u: any) => u.channel === 1).map((u: any) => `${u.start}-${u.end} ${u.text.slice(0, 50)}`) }) });
     }
     return NextResponse.json({ calls: out });
   }
