@@ -120,6 +120,8 @@ export async function syncFunnelEvents(db: SupabaseClient, opts: { lookbackDays?
     const events: CapiEvent[] = [];
     const keysById = new Map<string, string[]>();
     for (const e of chunk) {
+      // Meta rejects server events older than 7 days — anything older is history we can't backfill.
+      if (Date.parse(e.event_time) < Date.now() - 6.9 * 86_400_000) { await db.from("meta_capi_events").update({ status: "skipped", response: { reason: "older than 7 days (Meta limit)" } }).eq("event_id", e.event_id); out.skipped++; continue; }
       const c = contacts.get(e.contact_id);
       if (!c) { await db.from("meta_capi_events").update({ status: "skipped", response: { reason: "no contact" } }).eq("event_id", e.event_id); out.skipped++; continue; }
       const { user_data, keys } = buildUserData(c, ownerByContact.get(e.contact_id) ?? null);
@@ -145,7 +147,7 @@ export async function syncFunnelEvents(db: SupabaseClient, opts: { lookbackDays?
       } else {
         for (const ev of events) await db.from("meta_capi_events").update({ status: "failed", attempts: (chunk.find((x) => x.event_id === ev.event_id)?.attempts ?? 0) + 1, response: r.body?.error ?? r.body, match_keys: keysById.get(ev.event_id) ?? [] }).eq("event_id", ev.event_id);
         out.failed += events.length;
-        out.error = r.body?.error?.message ?? `HTTP ${r.status}`;
+        out.error = r.body?.error?.error_user_msg ?? r.body?.error?.message ?? `HTTP ${r.status}`;
       }
     } catch (e) {
       for (const ev of events) await db.from("meta_capi_events").update({ status: "failed", attempts: (chunk.find((x) => x.event_id === ev.event_id)?.attempts ?? 0) + 1, response: { error: e instanceof Error ? e.message : String(e) } }).eq("event_id", ev.event_id);
