@@ -76,7 +76,9 @@ export async function syncFunnelEvents(db: SupabaseClient, opts: { lookbackDays?
   const out = { queued: 0, sent: 0, failed: 0, skipped: 0 } as { queued: number; sent: number; failed: number; skipped: number; sample?: unknown; error?: string };
   // Watermark: newest event we've recorded, minus a safety overlap; first run looks back `lookbackDays`.
   const { data: last } = await db.from("meta_capi_events").select("event_time").order("event_time", { ascending: false }).limit(1).maybeSingle();
-  const since = last?.event_time ? new Date(Date.parse(last.event_time) - 6 * 3_600_000).toISOString() : new Date(Date.now() - (opts.lookbackDays ?? 7) * 86_400_000).toISOString();
+  // An explicit lookback wins (backfills / repairs); otherwise resume from the newest recorded event minus a 6h overlap.
+  const since = opts.lookbackDays ? new Date(Date.now() - opts.lookbackDays * 86_400_000).toISOString()
+    : last?.event_time ? new Date(Date.parse(last.event_time) - 6 * 3_600_000).toISOString() : new Date(Date.now() - 7 * 86_400_000).toISOString();
   // PostgREST caps a set-returning RPC at 1000 rows — page it.
   const candidates: { deal_id: string; contact_id: string; event: string; at: string; value_cents: number | null }[] = [];
   for (let from = 0; from < 20_000; from += 1000) {
