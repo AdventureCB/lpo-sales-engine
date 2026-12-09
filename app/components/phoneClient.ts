@@ -521,6 +521,49 @@ function probeInboundMedia(call: any, dir: "in" | "out") {
   }, 3000);
 }
 
+// ── Continuous receive-side watchdog (12/9: "I hear the first few words,
+// then it goes silent"). The one-shot probe above only looks at t+3s. This
+// keeps watching for the life of the call: every second, if the <audio>
+// element has been paused/emptied (WKWebView does this mid-call too), kick it
+// again; every 2s, if inbound packets have stopped increasing for ~6s, log a
+// stall and run the re-attach + hold/unhold repair once. Everything is logged
+// as ring-diag so a silent call leaves a trail.
+const watched = new WeakSet<object>();
+function watchRemoteAudio(call: any, dir: "in" | "out") {
+  if (!call || watched.has(call)) return;
+  watched.add(call);
+  let lastPackets = -1, flat = 0, repaired = false, lastKick = 0, ticks = 0;
+  const iv = setInterval(async () => {
+    if (call.state !== "active") { clearInterval(iv); return; }
+    ticks++;
+    try {
+      const el = document.getElementById("telnyx-audio") as HTMLAudioElement | null;
+      if (el && (el.paused || el.readyState === 0 || el.muted || el.volume === 0) && Date.now() - lastKick > 5000) {
+        lastKick = Date.now();
+        ringDiag(`rx-repaused-${dir}`, { t: ticks, paused: el.paused, ready: el.readyState, muted: el.muted, vol: el.volume });
+        el.muted = false; el.volume = 1;
+        if (call.remoteStream && el.srcObject !== call.remoteStream) el.srcObject = call.remoteStream;
+        void el.play().catch((e) => ringDiag(`rx-playerr-${dir}`, { err: String(e).slice(0, 80) }));
+      }
+    } catch {}
+    if (ticks % 2 !== 0) return;
+    const s = await rxStats(call);
+    if (!s) return;
+    if (s.packets === lastPackets) flat++; else flat = 0;
+    lastPackets = s.packets;
+    if (flat >= 3 && !repaired) {
+      repaired = true;
+      ringDiag(`rx-stall-${dir}`, { t: ticks, packets: s.packets, trackMuted: s.trackMuted, pair: s.pair });
+      try {
+        const el = document.getElementById("telnyx-audio") as HTMLAudioElement | null;
+        if (el && call.remoteStream) { el.srcObject = call.remoteStream; void el.play().catch(() => {}); }
+        await call.hold(); await new Promise((r) => setTimeout(r, 400)); await call.unhold();
+        ringDiag(`rxfix-${dir}`, { did: "hold/unhold (watchdog)" });
+      } catch (e) { ringDiag(`rxfix-${dir}`, { err: String(e).slice(0, 80) }); }
+    }
+  }, 1000);
+}
+
 const emit = () => subs.forEach((f) => f());
 
 export function subscribePhone(cb: () => void): () => void {
@@ -782,6 +825,7 @@ export async function ensurePhone(): Promise<any> {
           stopTitleFlash();
           ensureRemoteAudio();
           probeInboundMedia(call, "in");
+          watchRemoteAudio(call, "in");
         } else if (s === "hangup" || s === "destroy") {
           state.incoming = null;
           // An inbound leg dying must NOT reset the phase while an outbound
@@ -804,6 +848,7 @@ export async function ensurePhone(): Promise<any> {
         outboundCall = call;
         ensureRemoteAudio();
         probeInboundMedia(call, "out");
+        watchRemoteAudio(call, "out");
       } else if (s === "hangup" || s === "destroy") {
         state.callPhase = "none";
         outboundLive = false;

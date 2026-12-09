@@ -1756,6 +1756,11 @@ export function DialerView({ isAdmin }: { isAdmin: boolean }) {
                 {inCall && (
                   <div className="callstate" style={{ display: "flex" }}>
                     <span className="dot" /> {fmtClock(callSec)} — in call
+                    {callSec < 25 && (
+                      <span style={{ marginLeft: 10, fontSize: 12, color: "var(--text-3)", fontWeight: 500 }} title="Phones with call screening (iPhone / Pixel) answer, ask who's calling, then go quiet while they listen. Say your name and why you're calling, then wait — it will ring them.">
+                        🛡 Screener asking who's calling? Say your name + reason, then wait.
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
