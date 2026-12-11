@@ -136,7 +136,7 @@ export async function GET(req: NextRequest) {
     db
       .from("intake_events")
       .select("id, action, created_at, intake_sources ( label, config ), crm_deals ( id, title, owner_pipedrive_id )")
-      .in("action", ["created", "noted", "reopened"])
+      .in("action", ["created", "noted", "reopened", "assigned"])
       .gte("created_at", since)
       .order("created_at", { ascending: false })
       .limit(30),
@@ -241,7 +241,7 @@ export async function GET(req: NextRequest) {
       key: `intake:${e.id}`,
       kind: "intake",
       group: e.action === "noted" ? "notes" : "deals",
-      title: `🔀 ${e.intake_sources?.label ?? "Intake"} — ${e.action === "created" ? "new deal" : e.action === "reopened" ? "deal reopened" : "new note"}`,
+      title: `🔀 ${e.intake_sources?.label ?? "Intake"} — ${e.action === "created" ? "new deal" : e.action === "reopened" ? "deal reopened" : e.action === "assigned" ? "assigned to you (was in the pool)" : "new note"}`,
       sub: e.crm_deals?.title ?? null,
       at: e.created_at,
       href: e.crm_deals?.id ? `/crm/deal/${e.crm_deals.id}` : "/crm",

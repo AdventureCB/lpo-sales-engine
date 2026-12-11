@@ -57,7 +57,17 @@ export interface IntakeSource {
     form_key?: string; // the `form` value the page sends; one engine per form
     subscribe_list_id?: string; // Klaviyo list every submitter is subscribed to ("" = don't)
     subscribe_list_name?: string;
+    // Pool pickup (Kyle 12/11): when this engine's signal lands on an open deal
+    // that nobody owns (released to the pool), assign it to a rep via the
+    // engine's rotation instead of leaving a note nobody sees. Defaults to true
+    // for lead-intent engines (forms, bookings, email, carts, saved builds…)
+    // and false for passive marketing signals (Engaged CAI segments, hot list).
+    pool_assign_on_touch?: boolean;
   };
+}
+const PASSIVE_ADAPTERS = new Set(["klaviyo_segment", "hotlist_recovery", "trailhub_raffle"]);
+export function assignsPoolOnTouch(source: IntakeSource): boolean {
+  return source.config.pool_assign_on_touch ?? !PASSIVE_ADAPTERS.has(source.adapter);
 }
 
 export interface IntakePayload {
@@ -79,7 +89,7 @@ function eventTime(payload: IntakePayload): string {
 }
 
 export interface IntakeResult {
-  action: "created" | "noted" | "reopened" | "skipped" | "error";
+  action: "created" | "noted" | "reopened" | "skipped" | "error" | "assigned";
   dealId?: string | null;
   detail?: string;
 }
@@ -409,6 +419,22 @@ export async function processIntake(
       // attribution stays correct. The normal funnel-touch note still runs.
       await maybeClaimRecoveryDeal(db, source, open, payload, email, contact.id, writePd);
       const behavior = source.config.on_existing_open ?? "note";
+      // An unowned (pool) deal just showed real intent: give it to a rep now,
+      // with the signal as the note, so someone actually follows up.
+      if (behavior !== "skip" && open.owner_pipedrive_id == null && assignsPoolOnTouch(source)) {
+        const owner = await nextIntakeOwner(db, source);
+        if (owner != null) {
+          const { data: rep } = await db.from("reps").select("name, email").eq("pipedrive_user_id", owner).maybeSingle();
+          const stageId = source.config.reopen_to_default_stage ? await resolveDefaultStageId(db, source.config).catch(() => null) : null;
+          await db.from("crm_deals").update({ owner_pipedrive_id: owner, ...(rep?.email ? { owner_email: rep.email } : {}), ...(stageId ? { stage_id: stageId, stage_changed_at: new Date().toISOString() } : {}), updated_at: new Date().toISOString() }).eq("id", open.id);
+          const n = touchNote(source, payload);
+          await db.from("crm_activities").insert([
+            { deal_id: open.id, contact_id: contact.id, type: "system", subject: `🔀 Assigned to ${rep?.name ?? "a rep"} — ${source.label} signal on an unassigned deal`, body: "The deal was in the pool with no owner; this signal needs a follow-up, so it went to the next rep in rotation.", actor: "intake", occurred_at: new Date().toISOString() },
+            { deal_id: open.id, contact_id: contact.id, type: "note", subject: n.subject, body: n.body, actor: "intake", occurred_at: eventTime(payload) },
+          ]);
+          return log({ action: "assigned", dealId: open.id, detail: `pool deal assigned to ${rep?.name ?? owner}` });
+        }
+      }
       if (behavior === "skip") return log({ action: "skipped", dealId: open.id, detail: "open deal exists" });
       if (behavior === "note" || behavior === undefined) {
         const n = touchNote(source, payload);
