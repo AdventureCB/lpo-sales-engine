@@ -5,7 +5,7 @@ import { scoreboardReps } from "./scoreboard-reps";
 /**
  * Rep KPI scorecards (Kyle 12/8). Four KPIs, each with a status:
  *   sales      units ≥ unit goal OR revenue ≥ revenue goal (won deals by owner, won_at in month)
- *   engagement MTD average of daily productive share (rep_engagement_daily; working days only: ≥2h observed weekdays, ≥4h weekends)
+ *   engagement MTD average of daily productive share (rep_engagement_daily; working days only: ≥2h observed, any day)
  *              ≥ good (80) → ok · ≥ bad (65) → warn · else → bad
  *   leads      RAW attempted% / contacted% vs 80 / 20 decide the status (Kyle 12/8: part-time reps
  *              aren't punished for a smaller share). The rep's share of the month's leads is shown
@@ -95,9 +95,10 @@ export async function computeRepKpis(db: SupabaseClient, month: string): Promise
     const pctOfGoal = unitPct == null && revPct == null ? null : Math.max(unitPct ?? 0, revPct ?? 0);
     const salesStatus: Status = pctOfGoal == null ? "na" : pctOfGoal >= 1 ? "ok" : pctOfGoal >= 0.6 ? "warn" : "bad";
     // 2. Engagement (MTD average of daily productive %, days with ≥ 30 min observed)
-    // A day counts toward the average only when it was a working day: ≥ 2h observed on a
-    // weekday, ≥ 4h on a weekend (Kyle 12/14 — an hour's check-in on a Saturday is not a day).
-    const countsAsDay = (d: { day: string; observed_s: number }) => { const dow = new Date(`${d.day}T12:00:00Z`).getUTCDay(); return Number(d.observed_s) >= (dow === 0 || dow === 6 ? 4 : 2) * 3600; };
+    // A day counts toward the average only when it was a working day: ≥ 2h observed, any
+    // day of the week (Kyle 12/14 — an hour's check-in on a Saturday is not a day; a real
+    // Sunday of work is).
+    const countsAsDay = (d: { day: string; observed_s: number }) => Number(d.observed_s) >= 2 * 3600;
     const days = (daily ?? []).filter((d) => d.rep_email === rep.email && countsAsDay(d) && d.productive_pct != null).sort((a, b) => a.day.localeCompare(b.day));
     const avgPct = days.length ? (days.reduce((a, d) => a + Number(d.productive_pct), 0) / days.length) * 100 : null;
     const obsTot = days.reduce((a, d) => a + Number(d.observed_s), 0);
