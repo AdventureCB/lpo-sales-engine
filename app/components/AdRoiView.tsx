@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRoster } from "./useRoster";
 import { LeadHandlingSection } from "./LeadHandlingSection";
+import { CallAttemptsSection } from "./CallAttemptsSection";
 import Link from "next/link";
 
 /**
@@ -262,6 +263,7 @@ export function AdRoiView() {
         excludeHotlist={exclHotlist}
         apiPath="/api/admin/ad-roi/handling"
       />
+      <CallAttemptsSection roster={roster.active} excludeHotlist={exclHotlist} />
       <LeadHandlingSection
         title="Won & lost leads — handling by source"
         intro="Only leads created in the range that have since been won or lost: how the ones with an outcome were handled."
