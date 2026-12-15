@@ -484,10 +484,17 @@ export async function processIntake(
       // (they review whether it should really be reopened); otherwise keep the
       // original owner when still pool-eligible, else round-robin.
       let owner: number | null;
-      if (source.config.reopen_keep_previous_owner && closed.owner_pipedrive_id) {
+      // A previous owner only gets the deal back if they still work here (Parker, 12/15:
+      // Hot List Import kept reopening his 1,500 lost deals to him months after he left).
+      let prevActive = false;
+      if (closed.owner_pipedrive_id) {
+        const { data: prev } = await db.from("reps").select("active").eq("pipedrive_user_id", closed.owner_pipedrive_id).maybeSingle();
+        prevActive = !!prev?.active;
+      }
+      if (source.config.reopen_keep_previous_owner && closed.owner_pipedrive_id && prevActive) {
         owner = closed.owner_pipedrive_id;
       } else {
-        const eligible = (source.config.owner_pool ?? []).some(
+        const eligible = prevActive && (source.config.owner_pool ?? []).some(
           (p) => p.enabled && p.pipedrive_id === closed.owner_pipedrive_id
         );
         owner = eligible ? closed.owner_pipedrive_id : await nextIntakeOwner(db, source);
