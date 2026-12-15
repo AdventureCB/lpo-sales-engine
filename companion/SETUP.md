@@ -52,6 +52,6 @@ run `install.command` again — same steps, nothing to uninstall first.
   Settings → Privacy & Security → Microphone → turn on LPO Queue Runner, relaunch.
 - **First app launch blocked** → right-click the app → Open (unsigned app, one-time).
 - **A tool window's button, "Are you sure?" or sign-in popup does nothing** →
-  you're on a companion older than 0.2.9. Update.
+  you’re on a companion older than 0.2.10. Update.
 - The browser version of the dialer logs "VM left" but cannot play audio into
   a call — real drops are companion-only.

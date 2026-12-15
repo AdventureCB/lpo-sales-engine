@@ -187,6 +187,7 @@ mod webkit_fixes {
     extern "C" fn did_close(_this: &Object, _cmd: Sel, webview: *mut Object) {
         unsafe {
             let win: *mut Object = msg_send![webview, window];
+            eprintln!("webkit_fixes: webViewDidClose (window present={})", !win.is_null());
             if !win.is_null() { let _: () = msg_send![win, performClose: std::ptr::null_mut::<Object>()]; }
         }
     }
@@ -351,6 +352,28 @@ fn relayout_soon(w: tauri::WebviewWindow) {
 
 static POPUP_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Belt-and-braces for popups that WebKit won't let close themselves (it
+/// refuses `window.close()` unless it believes the page was opened by
+/// script): the page's own close() runs first; if the window is still here
+/// a beat later we navigate to `lpo-popup://close`, which the navigation
+/// handler turns into a native close.
+/// (Diagnosing 12/15 used a `lpo-popup://log?opener=…` breadcrumb here —
+/// handy from a Terminal launch, but a cancelled navigation can race a real
+/// one, so it doesn't ship.)
+const POPUP_SCRIPT: &str = r#"(function(){
+  if (window.top !== window || window.__lpoPopup) return; window.__lpoPopup = true;
+  var native = window.close.bind(window);
+  window.close = function(){
+    try { native(); } catch (e) {}
+    setTimeout(function(){ try { location.href = 'lpo-popup://close'; } catch (e) {} }, 250);
+  };
+})();"#;
+
+/// Scheme + host + path only — OAuth codes and tokens ride in the query.
+fn url_for_log(u: &tauri::Url) -> String {
+    format!("{}://{}{}", u.scheme(), u.host_str().unwrap_or(""), u.path())
+}
+
 /// window.open / target=_blank from a tool page → a real, interactive window
 /// that shares the opener's WebKit configuration (same cookies + process),
 /// with the tool bar, Safari UA, dialogs, downloads and window.close() all
@@ -371,14 +394,43 @@ fn popup_new_window(app: &tauri::AppHandle, url: tauri::Url, features: tauri::we
         Some(sz) if dialog => (sz.width.min(dw), sz.height.min(dh)),
         _ => (dw, dh),
     };
+    eprintln!("popup {label}: open {} dialog={dialog}", url_for_log(&url));
     let app_n = app.clone();
-    let mut b = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url))
+    let app_nav = app.clone();
+    let label_nav = label.clone();
+    // Tauri ALWAYS issues its own loadRequest for the builder URL while we're
+    // still inside WebKit's createWebView callback — a browser-initiated,
+    // cross-site load racing the opener's own window.open navigation. That
+    // race left `window.opener` null in the popup (ClickUp "Continue with
+    // Google" went blank: Google's gsi/transform page had nobody to post the
+    // credential to — Kyle 12/15). Start the window on about:blank instead
+    // and let WebKit perform the one real navigation, opener intact.
+    let _ = url;
+    let blank: tauri::Url = "about:blank".parse().expect("about:blank");
+    let mut b = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(blank))
         .title("LPO")
         .initialization_script(TOOL_BAR)
+        .initialization_script(POPUP_SCRIPT)
         .user_agent(SAFARI_UA)
         .inner_size(w, h)
         .on_new_window(move |u, f| popup_new_window(&app_n, u, f))
-        .on_download(download_event);
+        .on_download(download_event)
+        .on_navigation(move |u| {
+            use tauri::Manager;
+            if u.scheme() == "lpo-popup" {
+                if u.host_str() == Some("close") {
+                    eprintln!("popup {label_nav}: window.close() fallback → closing");
+                    if let Some(w) = app_nav.get_webview_window(&label_nav) {
+                        let _ = w.close();
+                    }
+                } else {
+                    eprintln!("popup {label_nav}: page says {}", u.query().unwrap_or(""));
+                }
+                return false;
+            }
+            eprintln!("popup {label_nav}: nav {}", url_for_log(u));
+            true
+        });
     if dialog {
         b = b.center();
     }
