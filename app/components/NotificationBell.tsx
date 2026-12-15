@@ -15,6 +15,7 @@ interface Notif {
   at: string;
   href: string;
   isNew: boolean;
+  keys?: string[]; // collapsed import burst → dismiss every member
 }
 
 const FILTERS: { g: NotifGroup | "all"; label: string }[] = [
@@ -71,22 +72,22 @@ export function NotificationBell() {
       .catch(() => {});
   }, []);
 
-  const dismiss = useCallback((key: string) => {
-    setItems((prev) => prev.filter((n) => n.key !== key)); // optimistic
+  const dismiss = useCallback((n: Notif) => {
+    setItems((prev) => prev.filter((x) => x.key !== n.key)); // optimistic
     void fetch("/api/notifications", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dismiss: key }),
+      body: JSON.stringify({ dismissKeys: n.keys ?? [n.key] }),
     }).catch(() => {});
   }, []);
 
   const dismissAll = useCallback((visible: Notif[]) => {
-    const keys = visible.map((n) => n.key);
-    setItems((prev) => prev.filter((n) => !keys.includes(n.key)));
+    const shown = visible.map((n) => n.key);
+    setItems((prev) => prev.filter((n) => !shown.includes(n.key)));
     void fetch("/api/notifications", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dismissKeys: keys }),
+      body: JSON.stringify({ dismissKeys: visible.flatMap((n) => n.keys ?? [n.key]) }),
     }).catch(() => {});
   }, []);
 
@@ -180,8 +181,8 @@ export function NotificationBell() {
           >
             <div style={{ display: "flex", alignItems: "center", padding: "2px 6px 8px" }}>
               <b style={{ fontSize: 14 }}>Notifications</b>
-              <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--text-3)" }}>
-                last 48h{overdueCount > 0 ? ` · ${overdueCount} overdue` : ""}
+              <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--text-3)" }} title="Calls, texts, emails and notes: last 48 hours. New deals stay here until you dismiss them.">
+                48h · leads stay until dismissed{overdueCount > 0 ? ` · ${overdueCount} overdue` : ""}
               </span>
             </div>
 
@@ -279,7 +280,7 @@ export function NotificationBell() {
                       </div>
                       <button
                         title="Dismiss"
-                        onClick={(e) => { e.stopPropagation(); dismiss(n.key); }}
+                        onClick={(e) => { e.stopPropagation(); dismiss(n); }}
                         style={{ border: "none", background: "none", color: "var(--text-3)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "0 2px", flexShrink: 0 }}
                       >
                         ×

@@ -7,6 +7,14 @@ export const dynamic = "force-dynamic";
 
 const WINDOW_MS = 48 * 3600_000; // messages/calls look-back
 const OVERDUE_WINDOW_MS = 14 * 86_400_000; // don't resurface ancient tasks
+// New leads (created / reopened / handed out of the pool) stay until the rep
+// dismisses them (Kyle 12/15) — the 30-day cap only keeps the query bounded.
+const LEAD_WINDOW_MS = 30 * 86_400_000;
+const LEAD_PAGE = 200; // intake rows per round while skipping dismissed ones
+const LEAD_TARGET = 80; // enough undismissed leads to show
+// Same engine + same action within 15 min = one import run → one line.
+const BURST_BUCKET_MS = 15 * 60_000;
+const BURST_MIN = 3;
 
 type NotifGroup = "deals" | "notes" | "comms" | "tasks";
 interface Notif {
@@ -18,10 +26,95 @@ interface Notif {
   at: string;
   href: string;
   isNew: boolean;
+  /** A collapsed burst: dismissing the line dismisses every member key. */
+  keys?: string[];
 }
 
 /** Who a notification list is about: null = the whole team (admins only). */
 interface Target { repId: string | null; email: string; pipedriveUserId: number | null }
+
+const ACTION_LABEL: Record<string, string> = { created: "new deal", reopened: "deal reopened", assigned: "assigned to you (was in the pool)", noted: "new note" };
+const ACTION_PLURAL: Record<string, string> = { created: "new deals", reopened: "deals reopened", assigned: "assigned to you (were in the pool)", noted: "new notes" };
+
+/**
+ * Intake-engine events as notifications. Two reads, both filtered in the
+ * database (engine has notify_owner on; deal owned by the scoped rep) so a
+ * Hot List Import run of 300 deals can't push the other engines — or the
+ * other reps — out of a 30-row page, which is what buried them (Kyle 12/15).
+ * Lead actions page through the 30-day window skipping dismissed rows until
+ * enough are in hand; notes keep the 48h window.
+ */
+async function intakeNotifs(db: ReturnType<typeof supabaseAdmin>, t: Target | null, userEmail: string, seenAt: string): Promise<Notif[]> {
+  if (t && t.pipedriveUserId == null) return []; // scoped to someone who owns nothing
+  const base = (actions: string[], sinceIso: string) => {
+    let q = db
+      .from("intake_events")
+      .select("id, action, created_at, intake_sources!inner ( label, config ), crm_deals!inner ( id, title, owner_pipedrive_id )")
+      .in("action", actions)
+      .eq("intake_sources.config->>notify_owner", "true")
+      .gte("created_at", sinceIso)
+      .order("created_at", { ascending: false });
+    if (t) q = q.eq("crm_deals.owner_pipedrive_id", t.pipedriveUserId!);
+    return q;
+  };
+  const undismissed = async (rows: any[]) => {
+    if (!rows.length) return rows;
+    const keys = rows.map((e) => `intake:${e.id}`);
+    const gone = new Set<string>();
+    for (let i = 0; i < keys.length; i += 200) {
+      const { data } = await db.from("notif_dismissals").select("notif_key").eq("user_email", userEmail).in("notif_key", keys.slice(i, i + 200));
+      for (const d of data ?? []) gone.add(d.notif_key);
+    }
+    return rows.filter((e) => !gone.has(`intake:${e.id}`));
+  };
+  const leads: any[] = [];
+  const leadSince = new Date(Date.now() - LEAD_WINDOW_MS).toISOString();
+  for (let page = 0; page < 5 && leads.length < LEAD_TARGET; page++) {
+    const { data } = await base(["created", "reopened", "assigned"], leadSince).range(page * LEAD_PAGE, page * LEAD_PAGE + LEAD_PAGE - 1);
+    leads.push(...(await undismissed(data ?? [])));
+    if ((data ?? []).length < LEAD_PAGE) break;
+  }
+  const { data: notedRows } = await base(["noted"], new Date(Date.now() - WINDOW_MS).toISOString()).limit(40);
+  const noted = await undismissed(notedRows ?? []);
+
+  const single = (e: any): Notif => ({
+    key: `intake:${e.id}`,
+    kind: "intake",
+    group: e.action === "noted" ? "notes" : "deals",
+    title: `🔀 ${e.intake_sources?.label ?? "Intake"} — ${ACTION_LABEL[e.action] ?? e.action}`,
+    sub: e.crm_deals?.title ?? null,
+    at: e.created_at,
+    href: e.crm_deals?.id ? `/crm/deal/${e.crm_deals.id}` : "/crm",
+    isNew: e.created_at > seenAt,
+  });
+  // Collapse import bursts: ≥3 events from one engine, same action, same
+  // 15-minute bucket → one line with the count, linking to the CRM searched
+  // for that source; dismissing it clears all of them.
+  const buckets = new Map<string, any[]>();
+  for (const e of [...leads, ...noted]) {
+    const b = Math.floor(Date.parse(e.created_at) / BURST_BUCKET_MS);
+    const k = `${e.intake_sources?.label ?? "Intake"}|${e.action}|${b}`;
+    buckets.set(k, [...(buckets.get(k) ?? []), e]);
+  }
+  const out: Notif[] = [];
+  for (const [k, evs] of buckets) {
+    if (evs.length < BURST_MIN) { out.push(...evs.map(single)); continue; }
+    const label = evs[0].intake_sources?.label ?? "Intake";
+    const titles = [...new Set(evs.map((e) => e.crm_deals?.title).filter(Boolean))] as string[];
+    out.push({
+      key: `intakeg:${k}`,
+      kind: "intake",
+      group: evs[0].action === "noted" ? "notes" : "deals",
+      title: `🔀 ${label} — ${evs.length} ${ACTION_PLURAL[evs[0].action] ?? evs[0].action}`,
+      sub: titles.slice(0, 3).join(" · ") + (titles.length > 3 ? ` · +${titles.length - 3} more` : ""),
+      at: evs[0].created_at, // newest (rows arrive newest-first)
+      href: `/crm?q=${encodeURIComponent(label)}`,
+      isNew: evs.some((e) => e.created_at > seenAt),
+      keys: evs.map((e) => `intake:${e.id}`),
+    });
+  }
+  return out;
+}
 
 /**
  * Unified rep notifications: new inbound texts + WhatsApp, missed calls,
@@ -113,7 +206,7 @@ export async function GET(req: NextRequest) {
   // paid, production) — ops_events.notify_email is set at processing time.
   let quoteQ = db.from("ops_events").select("event_id, type, notify_title, notify_email, crm_deal_id, occurred_at, received_at").not("notify_email", "is", null).gte("received_at", since).order("received_at", { ascending: false }).limit(20);
   if (t) quoteQ = quoteQ.eq("notify_email", t.email);
-  const [{ data: sms }, { data: wa }, { data: missed }, { data: due }, { data: intake }, { data: mentions }, { data: emails }, { data: bookings }, { data: quoteEvents }] = await Promise.all([
+  const [{ data: sms }, { data: wa }, { data: missed }, { data: due }, intakeItems, { data: mentions }, { data: emails }, { data: bookings }, { data: quoteEvents }] = await Promise.all([
     smsQ,
     db
       .from("whatsapp_messages")
@@ -132,14 +225,9 @@ export async function GET(req: NextRequest) {
       .gte("due_at", new Date(Date.now() - OVERDUE_WINDOW_MS).toISOString())
       .order("due_at")
       .limit(60),
-    // Intake-engine activity on your deals (per-engine notify_owner toggle).
-    db
-      .from("intake_events")
-      .select("id, action, created_at, intake_sources ( label, config ), crm_deals ( id, title, owner_pipedrive_id )")
-      .in("action", ["created", "noted", "reopened", "assigned"])
-      .gte("created_at", since)
-      .order("created_at", { ascending: false })
-      .limit(30),
+    // Intake-engine activity on your deals (per-engine notify_owner toggle);
+    // leads persist until dismissed, bursts collapse — see intakeNotifs.
+    intakeNotifs(db, t, user.email, seenAt),
     // Notes that @mention this user (meta.mentions written at save time).
     db
       .from("crm_activities")
@@ -153,12 +241,6 @@ export async function GET(req: NextRequest) {
     bookQ,
     quoteQ,
   ]);
-
-  const intakeItems = (intake ?? []).filter((e: any) => {
-    if ((e.intake_sources?.config as any)?.notify_owner !== true) return false;
-    if (!t) return true;
-    return t.pipedriveUserId != null && e.crm_deals?.owner_pipedrive_id === t.pipedriveUserId;
-  });
 
   const overdue = (due ?? []).filter(
     (a: any) =>
@@ -237,16 +319,7 @@ export async function GET(req: NextRequest) {
         isNew: c.started_at > seenAt,
       };
     }),
-    ...intakeItems.map((e: any): Notif => ({
-      key: `intake:${e.id}`,
-      kind: "intake",
-      group: e.action === "noted" ? "notes" : "deals",
-      title: `🔀 ${e.intake_sources?.label ?? "Intake"} — ${e.action === "created" ? "new deal" : e.action === "reopened" ? "deal reopened" : e.action === "assigned" ? "assigned to you (was in the pool)" : "new note"}`,
-      sub: e.crm_deals?.title ?? null,
-      at: e.created_at,
-      href: e.crm_deals?.id ? `/crm/deal/${e.crm_deals.id}` : "/crm",
-      isNew: e.created_at > seenAt,
-    })),
+    ...intakeItems,
     ...(emails ?? []).map((e: any): Notif => {
       const deals = (e.crm_contacts?.crm_deals ?? []) as any[];
       const deal = deals.find((d) => d.status === "open") ?? deals[0];
@@ -335,7 +408,8 @@ export async function GET(req: NextRequest) {
     counts,
     scope: scopeUsed,
     ...(isAdmin ? { reps } : {}),
-    items: items.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")).slice(0, 60),
+    // Leads now persist, so the cap is roomier — comms must never be squeezed out by them.
+    items: items.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")).slice(0, 150),
   });
 }
 
