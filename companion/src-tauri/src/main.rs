@@ -98,6 +98,180 @@ fn attach_to_tool_tab_group(app: &tauri::AppHandle, w: &tauri::WebviewWindow, ow
 /// Google can even hard-block sign-in.
 const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 
+// ── WebKit gaps wry leaves open (0.2.9) ─────────────────────────────────────
+// wry's WKUIDelegate implements file pickers, media permission and
+// window.open — nothing else. So in every window: alert() vanished,
+// confirm() silently answered "Cancel" (Shopify/Gorgias/ClickUp "Are you
+// sure?" buttons looked dead — and our own Archive/Delete/Approve-all
+// confirms in the main window), prompt() returned null, and a popup calling
+// window.close() (OAuth, "Sign in with Google", print dialogs) stayed open
+// forever. WebKit only calls the delegate methods the delegate CLASS
+// implements, so we add them to wry's class at runtime, then re-set the
+// delegate so WKWebView re-reads what it responds to (it snapshots that at
+// setUIDelegate: time).
+#[cfg(target_os = "macos")]
+mod webkit_fixes {
+    use objc::runtime::{Class, Object, Sel, BOOL, NO, YES};
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::ffi::{c_void, CStr, CString};
+    use std::os::raw::c_char;
+
+    const NS_ALERT_FIRST_BUTTON: isize = 1000;
+
+    #[repr(C)]
+    struct NSRect { x: f64, y: f64, w: f64, h: f64 }
+
+    /// Objective-C block header — enough to call `invoke` on a completion handler.
+    #[repr(C)]
+    struct Block { _isa: *const c_void, _flags: i32, _reserved: i32, invoke: *const c_void }
+
+    unsafe fn ns(s: &str) -> *mut Object {
+        let c = CString::new(s.replace('\0', "")).unwrap_or_default();
+        msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
+    }
+    unsafe fn rs(s: *mut Object) -> String {
+        if s.is_null() { return String::new(); }
+        let p: *const c_char = msg_send![s, UTF8String];
+        if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+    }
+    unsafe fn host(webview: *mut Object) -> String {
+        let url: *mut Object = msg_send![webview, URL];
+        if url.is_null() { return "This page".into(); }
+        let h: *mut Object = msg_send![url, host];
+        let h = rs(h);
+        if h.is_empty() { "This page".into() } else { h }
+    }
+
+    /// Safari-style sheet: "<host> says:" + the page's text + buttons. Modal
+    /// on the main thread, like Safari's own dialogs. Returns the button index
+    /// (1000 = first).
+    unsafe fn run_alert(webview: *mut Object, text: *mut Object, buttons: &[&str], accessory: *mut Object) -> isize {
+        let alert: *mut Object = msg_send![class!(NSAlert), new];
+        let _: () = msg_send![alert, setMessageText: ns(&format!("{} says:", host(webview)))];
+        if !text.is_null() { let _: () = msg_send![alert, setInformativeText: text]; }
+        for b in buttons { let _: *mut Object = msg_send![alert, addButtonWithTitle: ns(b)]; }
+        if !accessory.is_null() { let _: () = msg_send![alert, setAccessoryView: accessory]; }
+        let win: *mut Object = msg_send![webview, window];
+        if !win.is_null() { let _: () = msg_send![win, makeKeyAndOrderFront: std::ptr::null_mut::<Object>()]; }
+        msg_send![alert, runModal]
+    }
+
+    extern "C" fn js_alert(_this: &Object, _cmd: Sel, webview: *mut Object, message: *mut Object, _frame: *mut Object, handler: *mut Block) {
+        unsafe {
+            run_alert(webview, message, &["OK"], std::ptr::null_mut());
+            let f: extern "C" fn(*mut Block) = std::mem::transmute((*handler).invoke);
+            f(handler);
+        }
+    }
+    extern "C" fn js_confirm(_this: &Object, _cmd: Sel, webview: *mut Object, message: *mut Object, _frame: *mut Object, handler: *mut Block) {
+        unsafe {
+            let ok = run_alert(webview, message, &["OK", "Cancel"], std::ptr::null_mut()) == NS_ALERT_FIRST_BUTTON;
+            let f: extern "C" fn(*mut Block, BOOL) = std::mem::transmute((*handler).invoke);
+            f(handler, if ok { YES } else { NO });
+        }
+    }
+    extern "C" fn js_prompt(_this: &Object, _cmd: Sel, webview: *mut Object, prompt: *mut Object, default_text: *mut Object, _frame: *mut Object, handler: *mut Block) {
+        unsafe {
+            let field: *mut Object = msg_send![class!(NSTextField), alloc];
+            let field: *mut Object = msg_send![field, initWithFrame: NSRect { x: 0.0, y: 0.0, w: 320.0, h: 24.0 }];
+            if !default_text.is_null() { let _: () = msg_send![field, setStringValue: default_text]; }
+            let r = run_alert(webview, prompt, &["OK", "Cancel"], field);
+            let out: *mut Object = if r == NS_ALERT_FIRST_BUTTON { msg_send![field, stringValue] } else { std::ptr::null_mut() };
+            let f: extern "C" fn(*mut Block, *mut Object) = std::mem::transmute((*handler).invoke);
+            f(handler, out);
+        }
+    }
+    /// window.close() from a script-opened page → close its native window
+    /// the same way the red button does (tao sees CloseRequested → Destroyed,
+    /// so tool-focus telemetry and `opener.closed` both stay correct).
+    extern "C" fn did_close(_this: &Object, _cmd: Sel, webview: *mut Object) {
+        unsafe {
+            let win: *mut Object = msg_send![webview, window];
+            if !win.is_null() { let _: () = msg_send![win, performClose: std::ptr::null_mut::<Object>()]; }
+        }
+    }
+
+    static PATCHED: std::sync::Once = std::sync::Once::new();
+
+    /// Add the missing WKUIDelegate methods to wry's delegate class (once) and
+    /// make this WKWebView notice them. Main thread.
+    pub unsafe fn patch_ui_delegate(wk: *mut c_void) {
+        let wk = wk as *mut Object;
+        if wk.is_null() { return; }
+        let delegate: *mut Object = msg_send![wk, UIDelegate];
+        if delegate.is_null() { return; }
+        PATCHED.call_once(|| {
+            let cls = objc::runtime::object_getClass(delegate) as *mut Class;
+            let add = |name: &str, imp: objc::runtime::Imp, types: &str| {
+                let t = CString::new(types).unwrap();
+                objc::runtime::class_addMethod(cls, Sel::register(name), imp, t.as_ptr());
+            };
+            type Panel = extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, *mut Block);
+            type PromptPanel = extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object, *mut Object, *mut Block);
+            type Closed = extern "C" fn(&Object, Sel, *mut Object);
+            add("webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:", std::mem::transmute(js_alert as Panel), "v@:@@@@?");
+            add("webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:", std::mem::transmute(js_confirm as Panel), "v@:@@@@?");
+            add("webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:", std::mem::transmute(js_prompt as PromptPanel), "v@:@@@@@?");
+            add("webViewDidClose:", std::mem::transmute(did_close as Closed), "v@:@");
+        });
+        let _: () = msg_send![wk, setUIDelegate: delegate];
+        let ok: BOOL = msg_send![delegate, respondsToSelector: Sel::register("webViewDidClose:")];
+        eprintln!("webkit_fixes: ui delegate patched (responds={})", ok == YES);
+    }
+
+    /// Apply the patch to a Tauri window's webview (dispatched to the main thread).
+    pub fn install(w: &tauri::WebviewWindow) {
+        let _ = w.with_webview(|pw| unsafe { patch_ui_delegate(pw.inner()) });
+    }
+
+    /// The NSWindow hosting a WKWebView (null if none).
+    pub unsafe fn window_of(wk: *mut c_void) -> *mut Object {
+        let wk = wk as *mut Object;
+        if wk.is_null() { std::ptr::null_mut() } else { msg_send![wk, window] }
+    }
+    pub unsafe fn tabbing_identifier(win: *mut Object) -> String {
+        let id: *mut Object = msg_send![win, tabbingIdentifier];
+        rs(id)
+    }
+    /// Put `new_win` in `existing`'s tab group, next to it.
+    pub unsafe fn add_tab(existing: *mut Object, new_win: *mut Object) {
+        let _: () = msg_send![new_win, setTabbingMode: 1i64]; // NSWindowTabbingModePreferred
+        let _: () = msg_send![existing, addTabbedWindow: new_win ordered: 1i64]; // NSWindowAbove
+    }
+}
+
+// ── Downloads (0.2.9) ───────────────────────────────────────────────────────
+// Without a download handler wry CANCELS every download, so CSV exports,
+// attachments and PDFs in tool windows did nothing. wry picks
+// ~/Downloads/<suggested name> (deduped); we remember it and reveal the file
+// in Finder when it lands (macOS doesn't report the path on finish).
+static DOWNLOADS: std::sync::Mutex<Vec<(String, std::path::PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+fn download_event(_wv: tauri::Webview, ev: tauri::webview::DownloadEvent<'_>) -> bool {
+    use tauri::webview::DownloadEvent;
+    match ev {
+        DownloadEvent::Requested { url, destination } => {
+            if let Ok(mut d) = DOWNLOADS.lock() {
+                d.retain(|(u, _)| u != &url.to_string());
+                d.push((url.to_string(), destination.clone()));
+            }
+        }
+        DownloadEvent::Finished { url, success, .. } => {
+            let path = DOWNLOADS.lock().ok().and_then(|mut d| {
+                let i = d.iter().position(|(u, _)| u == &url.to_string())?;
+                Some(d.remove(i).1)
+            });
+            match (success, path) {
+                (true, Some(p)) => { let _ = std::process::Command::new("open").arg("-R").arg(&p).spawn(); }
+                (true, None) => {}
+                (false, _) => eprintln!("download failed: {url}"),
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
 /// Floating bar injected into every tool window (and every popup): current
 /// URL (editable — Enter navigates, or searches Google), Copy, back/forward,
 /// collapse. Survives navigation because it's an initialization script.
@@ -179,33 +353,64 @@ static POPUP_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 
 /// window.open / target=_blank from a tool page → a real, interactive window
 /// that shares the opener's WebKit configuration (same cookies + process),
-/// with the tool bar injected. Falls back to the platform default if the
-/// build fails. Popups of popups use the platform default.
-fn popup_handler(app: tauri::AppHandle) -> impl Fn(tauri::Url, tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<tauri::Wry> + Send + 'static {
-    move |url, features| {
-        let n = POPUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let label = format!("popup-{n}");
-        let (dw, dh) = fit_to_screen(&app, 1000.0, 760.0);
-        let (w, h) = match features.size() {
-            Some(sz) if sz.width >= 320.0 && sz.height >= 240.0 => (sz.width.min(dw), sz.height.min(dh)),
-            _ => (dw, dh),
-        };
-        let mut b = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(url))
-            .title("LPO")
-            .initialization_script(TOOL_BAR)
-            .user_agent(SAFARI_UA)
-            .inner_size(w, h)
-            .on_new_window(|_u, _f| tauri::webview::NewWindowResponse::Allow);
-        #[cfg(target_os = "macos")]
-        {
-            b = b.with_webview_configuration(features.opener().target_configuration.clone());
-        }
-        match b.build() {
-            Ok(win) => tauri::webview::NewWindowResponse::Create { window: win },
-            Err(e) => {
-                eprintln!("popup build failed: {e}");
-                tauri::webview::NewWindowResponse::Allow
+/// with the tool bar, Safari UA, dialogs, downloads and window.close() all
+/// wired. Popups of popups come back through here too (0.2.9 — they used to
+/// fall to wry's bare default window: wrong UA, no bar, no dialogs).
+///
+/// Two shapes, like a browser: `window.open(url, name, "width=…,height=…")`
+/// is a DIALOG (OAuth, print, pickers) → its own centered window; a plain
+/// target=_blank link carries no size → a new TAB beside the opener.
+/// Falls back to the platform default if the build fails.
+fn popup_new_window(app: &tauri::AppHandle, url: tauri::Url, features: tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    use tauri::webview::NewWindowResponse;
+    let n = POPUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let label = format!("popup-{n}");
+    let (dw, dh) = fit_to_screen(app, 1000.0, 760.0);
+    let dialog = matches!(features.size(), Some(sz) if sz.width >= 320.0 && sz.height >= 240.0);
+    let (w, h) = match features.size() {
+        Some(sz) if dialog => (sz.width.min(dw), sz.height.min(dh)),
+        _ => (dw, dh),
+    };
+    let app_n = app.clone();
+    let mut b = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url))
+        .title("LPO")
+        .initialization_script(TOOL_BAR)
+        .user_agent(SAFARI_UA)
+        .inner_size(w, h)
+        .on_new_window(move |u, f| popup_new_window(&app_n, u, f))
+        .on_download(download_event);
+    if dialog {
+        b = b.center();
+    }
+    #[cfg(target_os = "macos")]
+    let opener_win = unsafe { webkit_fixes::window_of(&*features.opener().webview as *const _ as *mut std::ffi::c_void) };
+    #[cfg(target_os = "macos")]
+    {
+        b = b.with_webview_configuration(features.opener().target_configuration.clone());
+        if !dialog && !opener_win.is_null() {
+            let id = unsafe { webkit_fixes::tabbing_identifier(opener_win) };
+            if !id.is_empty() {
+                b = b.tabbing_identifier(&id);
             }
+        }
+    }
+    match b.build() {
+        Ok(win) => {
+            #[cfg(target_os = "macos")]
+            {
+                if !dialog && !opener_win.is_null() {
+                    if let Ok(new_ns) = win.ns_window() {
+                        unsafe { webkit_fixes::add_tab(opener_win, new_ns as *mut objc::runtime::Object) };
+                        relayout_soon(win.clone());
+                    }
+                }
+                webkit_fixes::install(&win);
+            }
+            NewWindowResponse::Create { window: win }
+        }
+        Err(e) => {
+            eprintln!("popup build failed: {e}");
+            NewWindowResponse::Allow
         }
     }
 }
@@ -242,7 +447,8 @@ fn open_tool_window(app: tauri::AppHandle, url: String, label: String, title: St
             // window.open / target=_blank → a REAL window that shares this
             // webview's configuration (cookies, process). "Allow" alone
             // rendered nothing on macOS (Kyle 9/29: "buttons don't work").
-            .on_new_window(popup_handler(app2.clone()));
+            .on_new_window({ let a = app2.clone(); move |u, f| popup_new_window(&a, u, f) })
+            .on_download(download_event);
         // macOS native window tabbing: same identifier → windows merge into
         // ONE tabbed window (Kyle 9/9: main app + Ops + one tools window =
         // max 3). Ops passes no group and stays standalone.
@@ -268,6 +474,8 @@ fn open_tool_window(app: tauri::AppHandle, url: String, label: String, title: St
                 // account for — the bottom of the page was clipped (Kyle 9/29).
                 // A size nudge forces a relayout.
                 relayout_soon(w.clone());
+                #[cfg(target_os = "macos")]
+                webkit_fixes::install(&w);
                 let app3 = app2.clone();
                 let lbl = clean.clone();
                 // Focus telemetry: the main window's web app turns these into
@@ -486,6 +694,11 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 use tauri::{Emitter, Manager};
+                // Our own confirm()/alert()/prompt() (Archive campaign, Delete
+                // engine, Approve all drafts, review flags) were no-ops here.
+                if let Some(main) = app.get_webview_window("main") {
+                    webkit_fixes::install(&main);
+                }
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     let mut was_idle = false;
