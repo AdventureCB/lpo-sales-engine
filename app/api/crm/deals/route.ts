@@ -100,9 +100,16 @@ export async function GET(req: NextRequest) {
     for (const w of words) q = q.ilike("search_blob", `%${w}%`);
   }
 
-  const { data, count, error } = await q
-    .order(sort, { ascending: asc, nullsFirst: false })
-    .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
+  const ordered = q.order(sort, { ascending: asc, nullsFirst: false });
+  let { data, count, error } = await ordered.range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
+  // A remembered page past the end of a now-smaller result (filters changed
+  // on page 4 → "offset 150 requested, only 7 rows", PGRST103) is not an
+  // error — serve page 0 and tell the client where it landed (Jackson 12/15).
+  let servedPage = page;
+  if (error?.code === "PGRST103" && page > 0) {
+    servedPage = 0;
+    ({ data, count, error } = await ordered.range(0, PAGE_SIZE - 1));
+  }
   if (error) {
     console.error("crm deals query failed", error);
     return NextResponse.json({ error: "db error" }, { status: 500 });
@@ -184,5 +191,5 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ deals, total: count ?? 0, page, pageSize: PAGE_SIZE });
+  return NextResponse.json({ deals, total: count ?? 0, page: servedPage, pageSize: PAGE_SIZE });
 }

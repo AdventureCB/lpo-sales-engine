@@ -596,6 +596,7 @@ export function CrmView({ isAdmin, defaultOwner }: { isAdmin: boolean; defaultOw
       const d = await r.json();
       setDeals(d.deals);
       setTotal(d.total);
+      if (typeof d.page === "number" && d.page !== page) setPage(d.page); // server fell back to page 0 (range past the end)
     } catch (e) {
       setError(String(e));
     } finally {
@@ -909,7 +910,7 @@ export function CrmView({ isAdmin, defaultOwner }: { isAdmin: boolean; defaultOw
           style={{ width: 300, maxWidth: "100%" }}
           placeholder="🔍 Search deal, contact, phone, email, source…"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(0); }}
           onKeyDown={(e) => e.key === "Enter" && (setPage(0), void loadDeals())}
         />
       </div>

@@ -495,7 +495,7 @@ export async function extractProfile(
   // told to merge). Dedup, lowercase, cap; rep-removed tags never return.
   const removedTags = new Set((corr.tags_removed ?? []).map((t) => t.toLowerCase()));
   const priorTags: string[] = Array.isArray(prior?.tags) ? prior!.tags : [];
-  const tags = [...new Set([...priorTags, ...((out.tags ?? []) as string[])].map((t) => String(t).trim().toLowerCase()).filter(Boolean))]
+  const tags = [...new Set([...priorTags, ...(Array.isArray(out.tags) ? (out.tags as string[]) : typeof out.tags === "string" ? [out.tags] : [])].map((t) => String(t).trim().toLowerCase()).filter(Boolean))]
     .filter((t) => !removedTags.has(t))
     .slice(0, 40);
 
@@ -533,7 +533,12 @@ export async function extractProfile(
   // never removed) and the model's catalog-validated picks. Interests a rep
   // explicitly removed stay removed.
   const blockedInterests = new Set(corr.interests_removed ?? []);
-  const validPicks = ((out.interests ?? []) as string[]).filter(
+  // The model occasionally returns interests as a single string or an object
+  // instead of a list — that threw ".filter is not a function" AFTER the
+  // profile was saved, 500ing /api/ai/profile and aborting the rest of the
+  // ai-refresh batch (Vercel logs 12/14–15).
+  const picks: string[] = Array.isArray(out.interests) ? out.interests : typeof out.interests === "string" ? [out.interests] : [];
+  const validPicks = picks.filter(
     (i) => (INTERESTS as readonly string[]).includes(i) && !blockedInterests.has(i)
   );
   const merged = [...new Set([...inputs.interestsOnFile, ...validPicks])];
