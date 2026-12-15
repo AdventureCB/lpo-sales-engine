@@ -587,6 +587,14 @@ export function setOutboundHandler(h: ((call: any, callState: string) => void) |
 export function isAuxWindow(): boolean {
   if (typeof window === "undefined") return false;
   try {
+    // The 🌐 Browser tool window starts on our own /browser page — a second
+    // full app window that grabbed the phone lock from the rep's main window
+    // ("phone active in another window" with "only one tab open", Jackson
+    // 12/15). Tool windows never carry the phone.
+    if (window.location.pathname === "/browser") {
+      sessionStorage.setItem("lpoAux", "1");
+      return true;
+    }
     if (new URLSearchParams(window.location.search).has("aux")) {
       sessionStorage.setItem("lpoAux", "1");
       return true;
