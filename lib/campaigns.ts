@@ -466,15 +466,47 @@ export function intoWindow(atMs: number, tzOffset: number | null, win: { start: 
 
 // ── Advance: draft the next step into the Outbox ─────────────────────────────
 
+const PER_CAMPAIGN_FETCH = 150; // due enrollments read per campaign per pass
+
 export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: number } = {}): Promise<{ checked: number; drafted: number; exited: number; held: number }> {
   const out = { checked: 0, drafted: 0, exited: 0, held: 0 };
-  const { data: enrs } = await db
-    .from("campaign_enrollments")
-    .select("*, campaigns ( * ), crm_deals ( id, status, owner_email, owner_pipedrive_id, title, truck_model, crm_contacts ( id, name, first_name, last_name, emails, phones, tz_offset, dnc, sms_consent, email_unsub ) )")
-    .eq("status", "active")
-    .lte("next_step_at", iso(Date.now() + hours(DRAFT_AHEAD_H)))
-    .order("next_step_at")
-    .limit(1000);
+  // Candidates PER CAMPAIGN, each in due order. The old single "oldest 1,000
+  // due" read starved newer campaigns: 1,148 older rows from the No-Phone drip
+  // and Re-engage sat ahead of Jackson's 346 Spring Lead Time enrollments, so
+  // they never entered a pass for 19 hours (Kyle 12/16). Non-active campaigns
+  // get a small read too so their enrollments can still be exited.
+  const horizon = iso(Date.now() + hours(DRAFT_AHEAD_H));
+  const { data: camps } = await db.from("campaigns").select("id, status");
+  const SELECT = "*, campaigns ( * ), crm_deals ( id, status, owner_email, owner_pipedrive_id, title, truck_model, crm_contacts ( id, name, first_name, last_name, emails, phones, tz_offset, dnc, sms_consent, email_unsub ) )";
+  const perCamp = await Promise.all(((camps ?? []) as any[]).map((c) =>
+    db.from("campaign_enrollments").select(SELECT).eq("status", "active").eq("campaign_id", c.id).lte("next_step_at", horizon).order("next_step_at").limit(c.status === "active" ? PER_CAMPAIGN_FETCH : 50)
+  ));
+  const enrs = perCamp.flatMap((r) => (r.data ?? []) as any[]);
+  // Per-pass caches: steps per campaign, rep names, owner email by Pipedrive id
+  // (every enrollment used to re-read all three).
+  const stepsByCamp = new Map<string, CampaignStep[]>();
+  const getSteps = async (campId: string) => {
+    if (!stepsByCamp.has(campId)) {
+      const { data } = await db.from("campaign_steps").select("*").eq("campaign_id", campId).order("position");
+      stepsByCamp.set(campId, (data ?? []) as CampaignStep[]);
+    }
+    return stepsByCamp.get(campId)!;
+  };
+  const repNames = new Map<string, string>();
+  const getRepName = async (email: string) => {
+    if (!repNames.has(email)) {
+      const { data } = await db.from("reps").select("name").eq("email", email).maybeSingle();
+      repNames.set(email, data?.name ?? email.split("@")[0]);
+    }
+    return repNames.get(email)!;
+  };
+  const ownerByPd = new Map<number, string | null>();
+  const ownerEmailOf = async (deal: { owner_email?: string | null; owner_pipedrive_id?: number | null }) => {
+    if (deal.owner_email) return deal.owner_email;
+    if (deal.owner_pipedrive_id == null) return null;
+    if (!ownerByPd.has(deal.owner_pipedrive_id)) ownerByPd.set(deal.owner_pipedrive_id, await dealOwnerEmail(db, deal));
+    return ownerByPd.get(deal.owner_pipedrive_id) ?? null;
+  };
   // Enrollments whose current step is already drafted/queued have nothing to
   // do until that send goes out — skip them up front (one query) instead of
   // running the reply/manual-send checks on each. 267 such rows from one big
@@ -521,8 +553,8 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     if (camp.channel === "email" && contact?.email_unsub) { await exit("opted out of email"); continue; }
     if (camp.channel === "sms" && contact?.sms_consent === "opted_out") { await exit("texted STOP"); continue; }
     if (camp.channel === "sms" && contact?.sms_consent === "declined") { await exit("declined texts"); continue; }
-    const owner = e.owner_email ?? (await dealOwnerEmail(db, deal));
-    const currentOwner = await dealOwnerEmail(db, deal);
+    const currentOwner = await ownerEmailOf(deal);
+    const owner = e.owner_email ?? currentOwner;
     if (currentOwner && owner && currentOwner !== owner) { await exit(`deal reassigned to ${currentOwner.split("@")[0]}`); continue; }
     if (!owner) { await exit("deal has no owner"); continue; }
     // A reprospect pool deal sends only WHILE it's checked out to the sender
@@ -534,22 +566,28 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     }
 
     const since = e.last_send_at ?? e.enrolled_at;
-    const inbound = await inboundSince(db, deal.id, contact?.id ?? null, since);
+    // Independent reads in parallel (they were ~8 sequential round trips, ≈4s
+    // per enrollment — a 105s pass drafted about ten).
+    const [inbound, manual, pending, capUntil, kBusy] = await Promise.all([
+      inboundSince(db, deal.id, contact?.id ?? null, since),
+      manualSendsSince(db, deal.id, contact?.id ?? null, owner, since),
+      db.from("campaign_sends").select("id").eq("enrollment_id", e.id).eq("step_position", e.current_step).in("status", ["draft", "approved"]).limit(1).maybeSingle().then((r) => r.data),
+      weeklyCapReached(db, contact?.id ?? null, camp.channel),
+      camp.channel === "email" ? klaviyoBusy(db, contact?.id ?? null) : Promise.resolve(false),
+    ]);
     if (inbound.any && OPT_OUT_RE.test(inbound.text)) {
       if (camp.channel === "email" && contact?.id) await db.from("crm_contacts").update({ email_unsub: true, email_unsub_at: new Date().toISOString(), email_unsub_source: "reply keyword" }).eq("id", contact.id);
       await exit("customer asked to stop");
       continue;
     }
     if (inbound.any && (camp.settings?.exit_on_reply ?? true)) { await exit("customer replied"); continue; }
-    const manual = await manualSendsSince(db, deal.id, contact?.id ?? null, owner, since);
     if (manual.otherBy && (camp.settings?.stop_on_other_rep ?? true)) { await exit(`${manual.otherBy.split("@")[0]} contacted them`); continue; }
 
     // Already drafted for this step? Then nothing to do until it's approved/sent.
-    const { data: pending } = await db.from("campaign_sends").select("id").eq("enrollment_id", e.id).eq("step_position", e.current_step).in("status", ["draft", "approved"]).limit(1).maybeSingle();
     if (pending) continue;
 
-    const { data: steps } = await db.from("campaign_steps").select("*").eq("campaign_id", camp.id).order("position");
-    const step = (steps ?? [])[e.current_step] as CampaignStep | undefined;
+    const steps = await getSteps(camp.id);
+    const step = steps[e.current_step] as CampaignStep | undefined;
     if (!step) {
       await db.from("campaign_enrollments").update({ status: "completed", exited_at: new Date().toISOString(), exit_reason: "all steps sent", hold_reason: null }).eq("id", e.id);
       continue;
@@ -561,9 +599,8 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
       const earliest = Date.parse(manual.ownerAt) + hours(OWNER_SEND_HOLD_H);
       if (earliest > dueMs) { await hold(earliest, `${owner.split("@")[0]} just reached out — waiting 24h`); continue; }
     }
-    const capUntil = await weeklyCapReached(db, contact?.id ?? null, camp.channel);
     if (capUntil) { await hold(Date.parse(capUntil), "weekly send cap reached"); continue; }
-    if (camp.channel === "email" && (await klaviyoBusy(db, contact?.id ?? null))) { await hold(Date.now() + hours(12), "Klaviyo emailed them twice today — waiting"); continue; }
+    if (kBusy) { await hold(Date.now() + hours(12), "Klaviyo emailed them twice today — waiting"); continue; }
     // Step conditions on the previous send's opens.
     if (e.current_step > 0 && (step.conditions?.skip_if_opened_prev || step.conditions?.only_if_opened_prev)) {
       const { data: prev } = await db.from("campaign_sends").select("track_token").eq("enrollment_id", e.id).eq("step_position", e.current_step - 1).eq("status", "sent").maybeSingle();
@@ -581,7 +618,12 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     const win = { start: camp.settings?.window_start ?? dflt.start, end: camp.settings?.window_end ?? dflt.end };
     // Phase 3: the hour this buyer actually opens email (their history), else a prior; weekdays only.
     const contactEmails = (((contact?.emails as any[]) ?? []).map((x) => String(x.value ?? "").toLowerCase()).filter(Boolean));
-    const slot = await bestSendTime(db, { emails: contactEmails, tzOffset: contact?.tz_offset ?? null, window: win, notBefore: Math.max(dueMs, Date.now()) }).catch(() => null);
+    // A rep-run campaign (manual trigger) whose step has no delay means "as
+    // soon as they're on the list" (Spring Lead Time, Jackson 12/16): the first
+    // in-window moment, not the buyer's modelled best hour (which could be
+    // tomorrow — or Monday). Triggered drips keep send-time optimization.
+    const asap = (step.delay_hours ?? 0) === 0 && ((camp as any).trigger?.type ?? "manual") === "manual";
+    const slot = asap ? null : await bestSendTime(db, { emails: contactEmails, tzOffset: contact?.tz_offset ?? null, window: win, notBefore: Math.max(dueMs, Date.now()) }).catch(() => null);
     const slotMs = slot?.at ?? intoWindow(Math.max(dueMs, Date.now()), contact?.tz_offset ?? null, win);
 
     // Content.
@@ -591,8 +633,7 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     let body = step.body ?? "";
     let generatedBy = "macro";
     let aiMeta: Record<string, unknown> | null = null;
-    const { data: rep } = await db.from("reps").select("name").eq("email", owner).maybeSingle();
-    const repName = rep?.name ?? owner.split("@")[0];
+    const repName = await getRepName(owner);
     if (step.content_kind === "macro" && step.macro_id) {
       const { data: m } = await db.from("comm_macros").select("subject, body").eq("id", step.macro_id).maybeSingle();
       subject = m?.subject ?? subject;
@@ -608,7 +649,7 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
         const { generateCampaignEmail } = await import("./campaign-ai");
         const gen = await generateCampaignEmail(db, {
           channel: camp.channel,
-          dealId: deal.id, campaignName: camp.name, stepPosition: e.current_step, stepCount: (steps ?? []).length,
+          dealId: deal.id, campaignName: camp.name, stepPosition: e.current_step, stepCount: steps.length,
           prompt: step.prompt, steering: step.steering, repName, ownerEmail: owner,
           priorSends: (priorRows ?? []).map((p: any) => ({ step: p.step_position + 1, subject: p.subject, body: p.body, sentAt: p.sent_at, opened: openedBy.has(p.track_token) })),
         });
