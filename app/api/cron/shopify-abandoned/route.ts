@@ -31,7 +31,6 @@ export async function GET(req: Request) {
     .select("id, channel_id, label, adapter, enabled, config")
     .eq("adapter", "shopify_abandoned_checkout")
     .eq("enabled", true);
-  if (!sources || sources.length === 0) return NextResponse.json({ ok: true, enabled: 0 });
 
   if (!shopifyAdminConfigured()) {
     return NextResponse.json({ error: "Shopify admin credentials not configured (SHOPIFY_CLIENT_ID/SECRET or legacy SHOPIFY_ADMIN_TOKEN)" }, { status: 200 });
@@ -48,6 +47,33 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: `shopify ${r.status}: ${text.slice(0, 200)}` }, { status: 502 });
   }
   const { checkouts } = await r.json();
+
+  // Identity bridge (Kyle 12/17, Noel Baluyot): a shopper who types their
+  // email only on the checkout page is invisible to attr.js (it runs on the
+  // storefront, not in checkout), so Klaviyo reported "checkout started" while
+  // the deal page's website activity stopped at their last identified visit.
+  // The cart attributes the beacon stamps (attr_vid + touches) ride into the
+  // checkout's note_attributes — link the browser to the email here, exactly
+  // as the order webhook does at purchase, so the visits show up within 15 min.
+  let linked = 0;
+  {
+    const { touchesFromFlat, mergeContactAttribution, linkVisitor, mergeFromVisitorLink } = await import("@/lib/attribution");
+    for (const co of checkouts ?? []) {
+      const email = co.email ?? co.customer?.email ?? null;
+      if (!email) continue;
+      const flat: Record<string, unknown> = {};
+      for (const na of co.note_attributes ?? []) if (na?.name && typeof na.value === "string") flat[na.name] = na.value;
+      if (typeof flat.attr_vid !== "string") continue;
+      const { data: already } = await db.from("web_visitor_links").select("email").eq("visitor_id", flat.attr_vid).maybeSingle();
+      if (already?.email === String(email).trim().toLowerCase()) continue;
+      if (await linkVisitor(db, flat, email)) {
+        linked++;
+        await mergeContactAttribution(db, email, touchesFromFlat(flat)).catch(() => {});
+        await mergeFromVisitorLink(db, email).catch(() => {});
+      }
+    }
+  }
+  if (!sources || sources.length === 0) return NextResponse.json({ ok: true, enabled: 0, checkouts: (checkouts ?? []).length, linked });
 
   const now = Date.now();
   const results: Record<string, number> = {};
@@ -98,5 +124,5 @@ export async function GET(req: Request) {
       results[res.action] = (results[res.action] ?? 0) + 1;
     }
   }
-  return NextResponse.json({ ok: true, engines: sources.length, checkouts: (checkouts ?? []).length, results });
+  return NextResponse.json({ ok: true, engines: sources.length, checkouts: (checkouts ?? []).length, linked, results });
 }
