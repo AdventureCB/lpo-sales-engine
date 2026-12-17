@@ -3,6 +3,7 @@ import { envOptional } from "./env";
 import { findContact, normEmail, processIntake, type IntakeSource } from "./intake";
 import { setDealSourceByName } from "./deal-create";
 import { callClaudeTool, logAiUsage } from "./ai";
+import { getProfileByEmail } from "./klaviyo";
 
 /**
  * Gorgias (team@ email) ↔ Sales Engine. docs/gorgias-integration.md.
@@ -175,6 +176,29 @@ export async function matchTicket(db: SupabaseClient, t: GTicket, firstMessage: 
   }
 
   const name = (t.customer?.name ?? [t.customer?.firstname, t.customer?.lastname].filter(Boolean).join(" ") ?? "").trim() || emails[0].split("@")[0];
+
+  // 1b. Same person, different address: Klaviyo usually knows the phone behind
+  //     an email, and our contacts are keyed by phone too. Noel Baluyot
+  //     (12/17) wrote from his yahoo while his won deal lived under his gmail —
+  //     the email-only lookup created a duplicate deal and a cold drip
+  //     enrolled him. Match by phone, remember the new email on the contact,
+  //     and attach to their deal instead.
+  for (const email of emails) {
+    const profile = await getProfileByEmail(email).catch(() => null);
+    const phone = profile?.phoneNumber?.trim();
+    if (!phone) continue;
+    const contact = await findContact(db, null, phone);
+    if (!contact) continue;
+    const { data: full } = await db.from("crm_contacts").select("emails").eq("id", contact.id).maybeSingle();
+    const have = ((full?.emails as any[]) ?? []).map((e) => String(e?.value ?? "").toLowerCase());
+    if (!have.includes(email)) {
+      await db.from("crm_contacts").update({ emails: [...((full?.emails as any[]) ?? []), { value: email, primary: have.length === 0, label: "gorgias" }], updated_at: new Date().toISOString() }).eq("id", contact.id);
+    }
+    const { data: deals } = await db.from("crm_deals").select("id, status").eq("contact_id", contact.id).order("updated_at", { ascending: false }).limit(5);
+    const deal = (deals ?? []).find((d) => d.status === "open") ?? (deals ?? [])[0] ?? null;
+    if (deal?.id) await db.from("crm_activities").insert({ deal_id: deal.id, contact_id: contact.id, type: "system", actor: "gorgias", subject: `📧 ${email} added — matched by phone`, body: `A team@ email from ${email} was matched to this contact through the phone number on their Klaviyo profile (${phone}); the address is now on the contact.`, occurred_at: new Date().toISOString() });
+    return { contactId: contact.id, dealId: deal?.id ?? null, kind: "contact_by_phone" };
+  }
 
   // 2. A camper owner from before the Sales Engine → contact + WON deal (they're a customer).
   const { data: owner } = await db.from("camper_owners").select("id, name, email, phone, camper_order_name, camper_order_at, contact_id").in("email", emails).order("camper_order_at", { ascending: false }).limit(1).maybeSingle();

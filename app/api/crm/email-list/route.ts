@@ -27,11 +27,19 @@ export async function GET(req: NextRequest) {
   if (!pool && !rep?.pipedrive_user_id) return NextResponse.json({ items: [], rep: repEmail });
 
   const todayLa = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+  // Filter to email-only contacts IN the database (inner join on the generated
+  // has_usable_phone) and read newest first. The old read pulled the rep's
+  // whole open book unsorted and capped at 2,000 — Jackson passed 2,032 open
+  // deals on 12/17 and PostgREST silently dropped his newest ones, so a
+  // month-old CAI lead looked like the latest (Kyle 12/17).
   let q = db
     .from("crm_deals")
-    .select("id, title, created_at, last_activity_at, attempt_count, contact_count, sprint_snooze_until, deal_sources ( name ), crm_stages ( name, crm_pipelines ( name ) ), crm_contacts ( id, name, emails, phones, dnc, email_unsub )")
+    .select("id, title, created_at, last_activity_at, attempt_count, contact_count, sprint_snooze_until, deal_sources ( name ), crm_stages ( name, crm_pipelines ( name ) ), crm_contacts!inner ( id, name, emails, phones, dnc, email_unsub, has_usable_phone )")
     .eq("status", "open")
+    .eq("crm_contacts.has_usable_phone", false)
+    .eq("crm_contacts.dnc", false)
     .or(`sprint_snooze_until.is.null,sprint_snooze_until.lt.${todayLa}`)
+    .order("created_at", { ascending: false })
     .limit(2000);
   q = pool ? q.is("owner_pipedrive_id", null) : q.eq("owner_pipedrive_id", rep!.pipedrive_user_id);
   const { data: deals, error } = await q;
