@@ -234,6 +234,26 @@ export async function GET(req: NextRequest) {
       adInfo = { ...info, leadCostCents: cpl };
     }
     const contactEmails = ((deal.crm_contacts?.emails as any[]) ?? []).map((e) => e.value).filter(Boolean);
+    // Just-in-time identity: a lead who applied off-site (Synchrony) joins the
+    // Klaviyo list before the beacon's attr_vid reaches their profile, so the
+    // intake couldn't link their browser and the first view of the deal showed
+    // no ad click even though the click was recorded (Kyle 12/18). If nothing
+    // is linked yet, ask Klaviyo once before building the journey.
+    if (contactEmails.length) {
+      const lower = contactEmails.map((e: string) => e.toLowerCase());
+      const { data: links } = await db.from("web_visitor_links").select("visitor_id").in("email", lower).limit(1);
+      if (!links?.length) {
+        try {
+          const { getProfileByEmail } = await import("@/lib/klaviyo");
+          const { touchesFromFlat, mergeContactAttribution, linkVisitor } = await import("@/lib/attribution");
+          const profile = await getProfileByEmail(lower[0]);
+          if (profile?.properties) {
+            await mergeContactAttribution(db, lower[0], touchesFromFlat(profile.properties));
+            await linkVisitor(db, profile.properties, lower[0]);
+          }
+        } catch {}
+      }
+    }
     adJourney = await computeAdJourney(db, contactEmails, deal.crm_contacts?.attribution);
   } catch {}
 

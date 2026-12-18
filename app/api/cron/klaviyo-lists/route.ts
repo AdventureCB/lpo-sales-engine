@@ -128,5 +128,14 @@ export async function GET(req: Request) {
       summary[src.label] = `error: ${e instanceof Error ? e.message : "failed"}`;
     }
   }
-  return NextResponse.json({ ok: true, engines: sources.length, summary });
+  // Late identity bridge: recent deals whose contact's browser isn't linked
+  // yet (off-site Synchrony applications) — see lib/visitor-link-sweep.ts.
+  let visitorLinks: unknown = null;
+  try {
+    const { sweepVisitorLinks } = await import("@/lib/visitor-link-sweep");
+    visitorLinks = await sweepVisitorLinks(db, { limit: 25 });
+  } catch (e) {
+    visitorLinks = { error: e instanceof Error ? e.message : "failed" };
+  }
+  return NextResponse.json({ ok: true, engines: sources.length, summary, visitorLinks });
 }
