@@ -28,14 +28,18 @@ export function CallAttemptsSection({ roster, excludeHotlist }: { roster?: { id:
   const [data, setData] = useState<Report | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [minLeads, setMinLeads] = useState(5);
+  // Kyle 12/18: judge effort only on leads that COULD be called, and leave out
+  // the ones who wrote back (their conversation moved to text/email).
+  const [requirePhone, setRequirePhone] = useState(false);
+  const [exclReplied, setExclReplied] = useState(false);
   useEffect(() => {
     if (!start || !end || start > end) return;
     setErr(null);
-    fetch(`/api/admin/ad-roi/call-attempts?start=${start}&end=${end}${rep ? `&rep=${rep}` : ""}&exclHotlist=${excludeHotlist ? 1 : 0}`)
+    fetch(`/api/admin/ad-roi/call-attempts?start=${start}&end=${end}${rep ? `&rep=${rep}` : ""}&exclHotlist=${excludeHotlist ? 1 : 0}&requirePhone=${requirePhone ? 1 : 0}&exclReplied=${exclReplied ? 1 : 0}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(setData)
       .catch((e) => setErr(String(e)));
-  }, [start, end, rep, excludeHotlist]);
+  }, [start, end, rep, excludeHotlist, requirePhone, exclReplied]);
   const onPreset = (which: "7d" | "30d" | "month" | "last") => {
     const now = new Date();
     if (which === "month") { setStart(localDate(new Date(now.getFullYear(), now.getMonth(), 1))); setEnd(localDate(now)); return; }
@@ -62,6 +66,12 @@ export function CallAttemptsSection({ roster, excludeHotlist }: { roster?: { id:
             {roster.map((r) => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
           </select>
         )}
+        <label title="Only leads whose contact has a usable phone number — an email-only lead can't be dialed, so it inflates the 0-calls bucket for reasons that aren't effort." style={{ fontSize: 12.5, color: "var(--text-2)", display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+          <input type="checkbox" checked={requirePhone} onChange={(e) => setRequirePhone(e.target.checked)} /> has phone only
+        </label>
+        <label title="Leave out leads who wrote back — an inbound text from any of their numbers or an inbound email on the deal. Their conversation moved to writing, so call counts understate the work." style={{ fontSize: 12.5, color: "var(--text-2)", display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+          <input type="checkbox" checked={exclReplied} onChange={(e) => setExclReplied(e.target.checked)} /> hide replied
+        </label>
         <label style={{ marginLeft: "auto", fontSize: 12.5, color: "var(--text-3)", display: "flex", gap: 6, alignItems: "center" }}>
           min leads <input className="vmsel" type="number" min={1} value={minLeads} onChange={(e) => setMinLeads(Math.max(1, Number(e.target.value) || 1))} style={{ width: 64, padding: "3px 6px" }} />
         </label>
