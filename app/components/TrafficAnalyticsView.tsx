@@ -235,7 +235,11 @@ export function TrafficAnalyticsView() {
 
           {data?.sync?.ok === false && (
             <div className="card" style={{ marginTop: 14, padding: "12px 18px", fontSize: 12.5, color: "var(--text-2)" }}>
-              The nightly Shopify refresh is failing: <code style={{ fontSize: 12 }}>{data.sync.error}</code>. Reading analytics through the Admin API needs the <code>read_reports</code> scope and protected customer data (level 2) approved on the app in the Shopify Dev Dashboard. Until then the page shows history through {data.coverageTo ? fmtDate(data.coverageTo) : "the last seed"}.
+              The nightly Shopify refresh is failing: <code style={{ fontSize: 12 }}>{data.sync.error}</code>.{" "}
+              {/^shopify \d|access denied|scope|protected customer/i.test(data.sync.error ?? "")
+                ? <>Reading analytics through the Admin API needs the <code>read_reports</code> scope and protected customer data (level 2) approved on the app in the Shopify Dev Dashboard.</>
+                : <>Shopify answered; the failure is on our side while saving, so some of the four datasets may be behind.</>}{" "}
+              Daily figures run through {data.coverageTo ? fmtDate(data.coverageTo) : "the last seed"} (the refresh runs each night for the previous day).
             </div>
           )}
         </>
