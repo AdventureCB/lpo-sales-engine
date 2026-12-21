@@ -186,6 +186,10 @@ export async function POST(req: NextRequest) {
     // Webhook-created rows don't know the rep — the disposition does.
     const update: Record<string, unknown> = { disposition, deal_id: dealId ?? null, crm_deal_id: (await resolveCrmDeal())?.id ?? null };
     if (user.repId) update.rep_id = user.repId;
+    // The rep left a voicemail → a machine answered, whatever the transcript
+    // classifier made of the greeting (screeners and VM menus were being
+    // counted as conversations — Kyle 12/21). Fixes the call-stat triggers too.
+    if (disposition === "vm_dropped") update.classification = "voicemail";
     if (body.quality) {
       const { data: row } = await db.from("call_events").select("raw").eq("id", call.id).maybeSingle();
       update.raw = { ...((row?.raw as any) ?? {}), client_quality: body.quality };
@@ -211,6 +215,7 @@ export async function POST(req: NextRequest) {
       status: "completed",
       started_at: dialStartedAt,
       disposition,
+      ...(disposition === "vm_dropped" ? { classification: "voicemail" } : {}),
       deal_id: dealId ?? null,
       crm_deal_id: (await resolveCrmDeal())?.id ?? null,
       raw: { ...(body.quality ? { client_quality: body.quality } : {}), peer: phone, source: "dialer_placeholder" },
