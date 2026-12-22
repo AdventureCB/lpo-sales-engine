@@ -11,23 +11,23 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // Task → model tier. Bulk work runs on the cheap tier; the expensive tiers
 // are reserved for on-demand deep dives and the rare taxonomy critic.
 export type ModelTier = "haiku" | "sonnet" | "opus";
-// Current generation as of 12/22/2026 (Kyle asked): Haiku 4.5 is still the
-// newest Haiku; the Sonnet and Opus tiers move to the 5.5 releases
-// (claude-sonnet-5 / claude-opus-4-8 were a generation behind).
+// Current generation per Anthropic's model page on 12/22/2026 (Kyle: "i want
+// to be on the current model"): Haiku 5.5, Sonnet 5.6, Opus 5.6. Aliases,
+// not dated snapshots, so Anthropic's point releases roll in on their own.
 export const MODEL_IDS: Record<ModelTier, string> = {
-  haiku: "claude-haiku-4-5-20251001",
-  sonnet: "claude-sonnet-5-5",
-  opus: "claude-opus-5-5",
+  haiku: "claude-haiku-5-5",
+  sonnet: "claude-sonnet-5-6",
+  opus: "claude-opus-5-6",
 };
 
-// Approx API price per MILLION tokens (USD). Used only to estimate/record
-// cost_cents; the source of truth for spend is summed ai_usage rows. Tier
-// list prices carried over for the 5.5 models — re-check against the
-// Anthropic pricing page if ledger totals start drifting from the invoice.
+// API list price per MILLION tokens (USD), from Anthropic's model page on
+// 12/22/2026: Haiku 5.5 $0.10/$0.50, Sonnet 5.6 $2/$10, Opus 5.6 $4/$20;
+// cache reads ≈ 10% of input. Used only to estimate/record cost_cents; the
+// source of truth for spend is summed ai_usage rows.
 export const PRICE_PER_MTOK: Record<ModelTier, { in: number; out: number; cacheRead: number }> = {
-  haiku: { in: 1, out: 5, cacheRead: 0.1 },
-  sonnet: { in: 3, out: 15, cacheRead: 0.3 },
-  opus: { in: 15, out: 75, cacheRead: 1.5 },
+  haiku: { in: 0.1, out: 0.5, cacheRead: 0.01 },
+  sonnet: { in: 2, out: 10, cacheRead: 0.2 },
+  opus: { in: 4, out: 20, cacheRead: 0.4 },
 };
 
 export function estimateCostCents(
