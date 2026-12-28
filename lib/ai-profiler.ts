@@ -65,7 +65,7 @@ export const DEFAULT_AI_CONFIG: AiProfilerConfig = {
   active_days: 30,
   min_value_cents: null,
   debounce_hours: 24,
-  monthly_budget_cents: 2000, // $20/mo soft cap
+  monthly_budget_cents: 4000, // $40/mo soft cap (Kyle 12/28; was $20 — never enforced before the 1,000-row fix)
   lazy_only: true, // profile on deal-open; no upfront backfill burn
   steering_enabled: false, // OFF until Kyle flips it on the 🔬 dashboard
   // call_script runs per dial-cycle preload → cheap tier; drafts are
@@ -94,6 +94,15 @@ export async function monthToDateSpendCents(db: SupabaseClient): Promise<number>
   const since = new Date();
   since.setUTCDate(1);
   since.setUTCHours(0, 0, 0, 0);
-  const { data } = await db.from("ai_usage").select("cost_cents").gte("created_at", since.toISOString());
-  return (data ?? []).reduce((a, r) => a + Number(r.cost_cents ?? 0), 0);
+  // Page through every row: a plain select stops at PostgREST's 1,000-row cap,
+  // which with ~4,700 calls a month meant the cap only ever saw the first
+  // thousand (~$12) and the $20 soft cap never tripped (found 12/22 — spend
+  // was $58 with reviews still running).
+  let total = 0;
+  for (let from = 0; ; from += 1000) {
+    const { data } = await db.from("ai_usage").select("cost_cents").gte("created_at", since.toISOString()).order("created_at").range(from, from + 999);
+    for (const r of data ?? []) total += Number(r.cost_cents ?? 0);
+    if ((data ?? []).length < 1000) break;
+  }
+  return total;
 }
