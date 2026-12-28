@@ -30,32 +30,48 @@ export async function callClaudeTool(opts: {
   maxTokens?: number;
 }): Promise<ClaudeToolCall> {
   const model = MODEL_IDS[opts.tier];
+  // Sonnet 5.6 / Opus 5.6 run adaptive thinking always-on and reject a forced
+  // tool_choice ("type tool and any are not supported for this model" —
+  // every Sonnet-tier call failed after the 12/22 model switch). They take
+  // `auto` plus an explicit instruction, and we retry once if the model
+  // answers in prose. Haiku still accepts the forced choice, which is the
+  // most reliable way to get schema-valid JSON, so it keeps it.
+  const forcedOk = opts.tier === "haiku";
+  const mustCall = `Respond ONLY by calling the "${opts.tool.name}" tool with a complete, schema-valid input. Do not write prose.`;
   const system: any[] = [];
-  if (opts.systemLive) system.push({ type: "text", text: opts.systemLive });
+  if (opts.systemLive || !forcedOk) system.push({ type: "text", text: [opts.systemLive, forcedOk ? null : mustCall].filter(Boolean).join("\n\n") });
   system.push({ type: "text", text: opts.systemCached, cache_control: { type: "ephemeral" } });
 
-  const res = await fetch(API, {
-    method: "POST",
-    headers: {
-      "x-api-key": env("ANTHROPIC_API_KEY"),
-      "anthropic-version": VERSION,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: opts.maxTokens ?? 4000,
-      system,
-      messages: [{ role: "user", content: opts.user }],
-      tools: [opts.tool],
-      tool_choice: { type: "tool", name: opts.tool.name },
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Anthropic ${res.status}: ${body.slice(0, 400)}`);
+  const request = async (nudge: string | null) => {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: {
+        "x-api-key": env("ANTHROPIC_API_KEY"),
+        "anthropic-version": VERSION,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: opts.maxTokens ?? 4000,
+        system,
+        messages: [{ role: "user", content: nudge ? `${opts.user}\n\n${nudge}` : opts.user }],
+        tools: [opts.tool],
+        tool_choice: forcedOk ? { type: "tool", name: opts.tool.name } : { type: "auto" },
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Anthropic ${res.status}: ${body.slice(0, 400)}`);
+    }
+    return res.json();
+  };
+  let data = await request(null);
+  let toolUse = (data.content ?? []).find((c: any) => c.type === "tool_use");
+  if (!toolUse && !forcedOk) {
+    // Prose instead of a tool call — ask once more, bluntly.
+    data = await request(`Your previous reply did not call the tool. Call "${opts.tool.name}" now; output nothing else.`);
+    toolUse = (data.content ?? []).find((c: any) => c.type === "tool_use");
   }
-  const data = await res.json();
-  const toolUse = (data.content ?? []).find((c: any) => c.type === "tool_use");
   if (!toolUse) throw new Error("no tool_use in response");
 
   const u = data.usage ?? {};
