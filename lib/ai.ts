@@ -52,7 +52,10 @@ export async function callClaudeTool(opts: {
       },
       body: JSON.stringify({
         model,
-        max_tokens: opts.maxTokens ?? 4000,
+        // Adaptive-thinking models spend output tokens thinking before the tool
+        // call; the first Sonnet 5.6 reviews hit a 2,000 cap and only the retry
+        // landed (ledger 12/28). Headroom is free unless used.
+        max_tokens: forcedOk ? (opts.maxTokens ?? 4000) : Math.max(opts.maxTokens ?? 4000, 8000),
         system,
         messages: [{ role: "user", content: nudge ? `${opts.user}\n\n${nudge}` : opts.user }],
         tools: [opts.tool],
