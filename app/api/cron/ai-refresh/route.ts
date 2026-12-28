@@ -24,8 +24,10 @@ export async function GET(req: Request) {
   const cfg = await loadAiConfig(db);
   if (!cfg.enabled || cfg.lazy_only) return NextResponse.json({ skipped: "background refresh off" });
 
-  if ((await monthToDateSpendCents(db)) >= cfg.monthly_budget_cents)
-    return NextResponse.json({ skipped: "monthly budget reached" });
+  // The monthly budget is advisory (Kyle 12/28): reported in the response and
+  // flagged to admins in the bell, never a reason to skip the pass.
+  const spentCents = await monthToDateSpendCents(db);
+  const overBudget = spentCents > cfg.monthly_budget_cents;
 
   // ── mode=reviews: auto-review calls the rep can be coached on (reviews are
   // the leading KPI, so they can't depend on the button). Rules (Kyle 9/15):
@@ -148,7 +150,7 @@ export async function GET(req: Request) {
         if ((res.reason ?? "").includes("budget")) break;
       }
     }
-    return NextResponse.json({ mode: "reviews", eligible: candidates.length, reviewed, skipped });
+    return NextResponse.json({ mode: "reviews", eligible: candidates.length, reviewed, skipped, overBudget, spentCents: Math.round(spentCents) });
   }
 
   const { data: cands } = await db.rpc("ai_refresh_candidates", {
@@ -171,5 +173,5 @@ export async function GET(req: Request) {
       }
     }
   }
-  return NextResponse.json({ candidates: (cands ?? []).length, refreshed, skipped, budgetHit });
+  return NextResponse.json({ candidates: (cands ?? []).length, refreshed, skipped, budgetHit, overBudget, spentCents: Math.round(spentCents) });
 }
