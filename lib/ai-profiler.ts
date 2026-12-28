@@ -51,7 +51,7 @@ export type AiProfilerConfig = {
   min_value_cents: number | null;
   // Cost governance
   debounce_hours: number; // don't re-run a deal more often than this
-  monthly_budget_cents: number; // soft cap; engine pauses new runs past it
+  monthly_budget_cents: number; // advisory: over it → admin bell flag; nothing pauses (12/28)
   lazy_only: boolean; // true = only profile a deal when opened/requested (no backfill sweep)
   steering_enabled: boolean; // master switch: validated+approved hypotheses steer scripts/drafts/next-actions/hot-list
   // Model routing per task
@@ -94,15 +94,11 @@ export async function monthToDateSpendCents(db: SupabaseClient): Promise<number>
   const since = new Date();
   since.setUTCDate(1);
   since.setUTCHours(0, 0, 0, 0);
-  // Page through every row: a plain select stops at PostgREST's 1,000-row cap,
-  // which with ~4,700 calls a month meant the cap only ever saw the first
-  // thousand (~$12) and the $20 soft cap never tripped (found 12/22 — spend
-  // was $58 with reviews still running).
-  let total = 0;
-  for (let from = 0; ; from += 1000) {
-    const { data } = await db.from("ai_usage").select("cost_cents").gte("created_at", since.toISOString()).order("created_at").range(from, from + 999);
-    for (const r of data ?? []) total += Number(r.cost_cents ?? 0);
-    if ((data ?? []).length < 1000) break;
-  }
-  return total;
+  // One SQL aggregate (migration 00217). The old plain select stopped at
+  // PostgREST's 1,000-row cap, so with ~5k calls a month the cap only ever saw
+  // ~$12 and never tripped (found 12/22). The budget is ADVISORY since 12/28:
+  // nothing pauses on it; admins get an over-budget flag in the bell.
+  void since;
+  const { data } = await db.rpc("ai_month_to_date_cents");
+  return Number(data ?? 0);
 }

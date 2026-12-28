@@ -291,7 +291,7 @@ export function AIProfilerAdmin() {
           <input className="vmsel" style={{ width: 90 }} type="number" value={cfg.debounce_hours ?? 24} onChange={(e) => set({ debounce_hours: Number(e.target.value) })} />
         </label>
         <label style={{ fontSize: 12.5, color: "var(--text-3)", display: "flex", flexDirection: "column", gap: 3 }}>
-          Monthly budget ($)
+          <span title="Advisory: when the month's AI spend passes this, admins get a flag in the notification bell. Nothing pauses.">Monthly budget ($) — flag only</span>
           <input className="vmsel" style={{ width: 90 }} type="number" value={(cfg.monthly_budget_cents ?? 0) / 100} onChange={(e) => set({ monthly_budget_cents: Number(e.target.value) * 100 })} />
         </label>
       </div>

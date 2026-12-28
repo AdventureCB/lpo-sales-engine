@@ -282,7 +282,31 @@ export async function GET(req: NextRequest) {
       }]
     : [];
 
+  // AI spend over the monthly budget → admins only (Kyle 12/28: don't enforce,
+  // flag). Keyed per month so one dismissal silences it until next month.
+  const budgetItems: Notif[] = [];
+  if (isAdmin) {
+    try {
+      const { loadAiConfig, monthToDateSpendCents } = await import("@/lib/ai-profiler");
+      const [cfg, spent] = await Promise.all([loadAiConfig(db), monthToDateSpendCents(db)]);
+      if (cfg.monthly_budget_cents > 0 && spent > cfg.monthly_budget_cents) {
+        const month = new Date().toISOString().slice(0, 7);
+        budgetItems.push({
+          key: `aibudget:${month}`,
+          kind: "outbox",
+          group: "tasks",
+          title: `⚠️ AI spend $${(spent / 100).toFixed(2)} is over the $${Math.round(cfg.monthly_budget_cents / 100)} monthly budget`,
+          sub: "Profiler, call reviews and drafts keep running — raise or review the budget in Settings → AI Profiler",
+          at: new Date().toISOString().slice(0, 10) + "T00:00:00.000Z", // one stamp per day, not per poll
+          href: "/settings/profiler",
+          isNew: false, // never pins the badge on its own; it's a standing flag, not news
+        });
+      }
+    } catch {}
+  }
+
   const allItems: Notif[] = [
+    ...budgetItems,
     ...outboxItems,
     ...(sms ?? []).map((m): Notif => ({
       key: `sms:${m.id}`,

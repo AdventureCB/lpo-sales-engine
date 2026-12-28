@@ -406,11 +406,8 @@ export async function extractProfile(
       return { ran: false, reason: "debounced — new activity folds in on the next background refresh", profile: prior };
   }
 
-  // Budget guard (manual respects it; only a raw force bypasses).
-  if (!opts.force) {
-    const spent = await monthToDateSpendCents(db);
-    if (spent >= cfg.monthly_budget_cents) return { ran: false, reason: `monthly budget reached ($${(spent / 100).toFixed(2)})` };
-  }
+  // No budget guard: the monthly budget is advisory (Kyle 12/28) — over-budget
+  // months flag admins in the bell rather than pausing extraction.
 
   const taxonomy = await buildTaxonomy(db);
   const tier = opts.tier ?? cfg.models.extract;

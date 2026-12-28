@@ -150,10 +150,6 @@ function hashStr(s: string): string {
   return h.toString(36);
 }
 
-async function budgetOk(db: SupabaseClient, capCents: number): Promise<boolean> {
-  return (await monthToDateSpendCents(db)) < capCents;
-}
-
 function profileBlock(profile: any): string {
   if (!profile) return "No AI profile yet — coach from the transcript alone.";
   return JSON.stringify(
@@ -249,7 +245,8 @@ export async function reviewCall(
     return { ok: true, review: existing.review, cached: true, reviewedAt: existing.updated_at };
   }
 
-  if (!(await budgetOk(db, cfg.monthly_budget_cents))) return { ok: false, reason: "monthly AI budget reached" };
+  // The monthly budget is advisory (Kyle 12/28): work keeps running, admins
+  // see an over-budget flag in the bell instead of reviews silently stopping.
   const inputsMaybe = await gatherDealInputs(db, opts.dealId);
   if (!inputsMaybe) return { ok: false, reason: "deal not found" };
   const inputs = inputsMaybe; // narrowed const — the inner model-call function closes over it
@@ -478,10 +475,6 @@ export async function runRepPatterns(
   for (const [rep, reviews] of byRep) {
     if (reviews.length < minReviews) {
       results.push({ rep, reviews: reviews.length, ran: false, reason: `needs ${minReviews}+ reviews` });
-      continue;
-    }
-    if (!(await budgetOk(db, cfg.monthly_budget_cents))) {
-      results.push({ rep, reviews: reviews.length, ran: false, reason: "monthly AI budget reached" });
       continue;
     }
     // Scorecard tallies are arithmetic — computed here, not asked of the model.
