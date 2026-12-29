@@ -37,6 +37,13 @@ export interface CampaignTrigger {
   never_texted_us?: boolean | null; // exclude anyone who has EVER texted us (any of their numbers, any line) — Kyle 11/16
   min_days_since_created?: number | null;
   min_days_since_activity?: number | null;
+  // Time since the FIRST outbound call attempt on the deal (Kyle 12/29:
+  // "trigger a campaign x time after the first call attempt"). Anchored on
+  // crm_deals.first_attempt_at (trigger-maintained). first_attempt_max_days
+  // keeps a new campaign from scooping the whole backlog: default 14 days
+  // past the delay, so only recently-worked leads qualify.
+  hours_since_first_attempt?: number | null;
+  first_attempt_max_days?: number | null;
   pipeline?: string | null; // crm_pipelines.name
   // Website behavior (source="site" engagement_events from attr.js v2):
   // enroll only deals whose contact showed this signal recently.
@@ -226,6 +233,12 @@ export async function stateTriggerCandidates(db: SupabaseClient, c: Pick<Campaig
   if (t.min_contacts != null) q = q.gte("contact_count", t.min_contacts);
   if (t.has_phone === "yes" || t.has_phone === "no") q = q.eq("crm_contacts.has_usable_phone", t.has_phone === "yes"); // in SQL so the 2,000-row cap can't hide matches
   if (t.min_days_since_created != null) q = q.lte("created_at", iso(Date.now() - hours(24 * t.min_days_since_created)));
+  if (t.hours_since_first_attempt != null) {
+    const h = Math.max(0, t.hours_since_first_attempt);
+    q = q.not("first_attempt_at", "is", null).lte("first_attempt_at", iso(Date.now() - hours(h)));
+    const maxDays = t.first_attempt_max_days ?? 14;
+    if (maxDays > 0) q = q.gte("first_attempt_at", iso(Date.now() - hours(h) - hours(24 * maxDays)));
+  }
   if (t.min_days_since_activity != null) q = q.or(`last_activity_at.is.null,last_activity_at.lte.${iso(Date.now() - hours(24 * t.min_days_since_activity))}`);
   const { data: deals } = await q;
   let rows = (deals ?? []) as any[];
