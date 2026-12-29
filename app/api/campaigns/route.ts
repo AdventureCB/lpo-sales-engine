@@ -84,8 +84,9 @@ export async function POST(req: NextRequest) {
   if (status === "active" && steps.length === 0) return NextResponse.json({ error: "Add at least one step before activating." }, { status: 400 });
   for (const s of steps) {
     if (s.content_kind === "prompt" && !isAdmin) return NextResponse.json({ error: "AI steps are admin-only" }, { status: 403 });
-    if (s.content_kind === "inline" && (!String(s.body ?? "").trim() || (channel === "email" && !String(s.subject ?? "").trim()))) return NextResponse.json({ error: channel === "email" ? "Every written step needs a subject and body." : "Every written step needs a message." }, { status: 400 });
-    if (channel === "sms" && s.content_kind === "inline" && String(s.body ?? "").length > 480) return NextResponse.json({ error: "Text steps should stay under 480 characters." }, { status: 400 });
+    const stepCh = s.channel === "email" || s.channel === "sms" ? s.channel : channel; // per-step override (12/29)
+    if (s.content_kind === "inline" && (!String(s.body ?? "").trim() || (stepCh === "email" && !String(s.subject ?? "").trim()))) return NextResponse.json({ error: stepCh === "email" ? `Step ${Number(s.position ?? 0) + 1 || ""}: every written email step needs a subject and body.`.replace("Step : ", "") : "Every written text step needs a message." }, { status: 400 });
+    if (stepCh === "sms" && s.content_kind === "inline" && String(s.body ?? "").length > 480) return NextResponse.json({ error: "Text steps should stay under 480 characters." }, { status: 400 });
     if (s.content_kind === "macro" && !s.macro_id) return NextResponse.json({ error: "Pick a macro for each macro step." }, { status: 400 });
   }
 
@@ -119,6 +120,7 @@ export async function POST(req: NextRequest) {
       subject: String(s.subject ?? "").slice(0, 200) || null, body: String(s.body ?? "").slice(0, 20_000) || null,
       prompt: String(s.prompt ?? "").slice(0, 4000) || null, steering: String(s.steering ?? "").slice(0, 2000) || null,
       conditions: s.conditions && typeof s.conditions === "object" ? s.conditions : {},
+      channel: s.channel === "email" || s.channel === "sms" ? s.channel : null, // per-step override; null = campaign channel
     };
     if (s.id) await db.from("campaign_steps").update(row).eq("id", s.id).eq("campaign_id", id);
     else await db.from("campaign_steps").insert(row);

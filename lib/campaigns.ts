@@ -84,6 +84,21 @@ export interface CampaignStep {
   id: string; campaign_id: string; position: number; delay_hours: number;
   content_kind: "inline" | "macro" | "prompt"; macro_id: string | null; subject: string | null; body: string | null;
   prompt: string | null; steering: string | null; conditions: { skip_if_opened_prev?: boolean; only_if_opened_prev?: boolean };
+  channel?: "email" | "sms" | null; // per-step override (12/29); null = campaign channel
+}
+
+/** Every channel a campaign sends on: its default plus any per-step overrides. */
+async function campaignChannels(db: SupabaseClient, campaignId: string, dflt: "email" | "sms"): Promise<("email" | "sms")[]> {
+  const { data } = await db.from("campaign_steps").select("channel").eq("campaign_id", campaignId);
+  return [...new Set<"email" | "sms">([dflt, ...((data ?? []).map((s: any) => s.channel).filter((x: any) => x === "email" || x === "sms") as ("email" | "sms")[])])];
+}
+
+/** Why this contact can't receive the channel right now, or null. */
+function channelBlocked(contact: any, ch: "email" | "sms"): string | null {
+  if (ch === "email") return contact?.email_unsub ? "opted out of email" : contactAddress(contact, "email") ? null : "no email on contact";
+  if (contact?.sms_consent === "opted_out") return "texted STOP";
+  if (contact?.sms_consent === "declined") return "declined texts";
+  return contactAddress(contact, "sms") ? null : "no usable phone";
 }
 
 const hours = (h: number) => h * 3_600_000;
@@ -149,17 +164,17 @@ export async function enrollDeals(db: SupabaseClient, campaign: Campaign, dealId
   const reenrollDays = campaign.settings.reenroll_after_days ?? 60;
   const out: EnrollResult[] = [];
   const opsOwned = await dealsWithOpsQuoteSent(db, dealIds);
+  const chans = await campaignChannels(db, campaign.id, campaign.channel);
   for (const d of (deals ?? []) as any[]) {
     const c = d.crm_contacts;
     if (d.status !== "open") { out.push({ dealId: d.id, ok: false, reason: "deal not open" }); continue; }
     if (opsOwned.has(d.id)) { out.push({ dealId: d.id, ok: false, reason: "Ops quote sent — Ops handles follow-up" }); continue; }
     if (!c) { out.push({ dealId: d.id, ok: false, reason: "no contact" }); continue; }
     if (c.dnc) { out.push({ dealId: d.id, ok: false, reason: "contact is DNC" }); continue; }
-    if (campaign.channel === "email" && c.email_unsub) { out.push({ dealId: d.id, ok: false, reason: "opted out of email" }); continue; }
-    if (campaign.channel === "sms" && c.sms_consent === "opted_out") { out.push({ dealId: d.id, ok: false, reason: "texted STOP" }); continue; }
-    if (campaign.channel === "sms" && c.sms_consent === "declined") { out.push({ dealId: d.id, ok: false, reason: "declined texts" }); continue; }
-    const to = contactAddress(c, campaign.channel);
-    if (!to) { out.push({ dealId: d.id, ok: false, reason: campaign.channel === "email" ? "no email on contact" : "no usable phone" }); continue; }
+    // Mixed-channel campaigns (12/29): the contact must be reachable on at
+    // least one channel the campaign uses; blocked steps are skipped later.
+    const blocks = chans.map((ch) => channelBlocked(c, ch));
+    if (blocks.every(Boolean)) { out.push({ dealId: d.id, ok: false, reason: blocks[0]! }); continue; }
     // Sender = deal owner, else the rep the pool deal is checked out to.
     let owner = await dealOwnerEmail(db, d);
     if (!owner) {
@@ -167,13 +182,17 @@ export async function enrollDeals(db: SupabaseClient, campaign: Campaign, dealId
       owner = co?.rep_email ?? null;
     }
     if (!owner) { out.push({ dealId: d.id, ok: false, reason: "deal has no owner and isn't checked out (pool)" }); continue; }
-    if (campaign.channel === "email") {
+    // The sender needs every channel the campaign will use.
+    let senderGap: string | null = null;
+    if (chans.includes("email")) {
       const { data: g } = await db.from("gmail_accounts").select("status").eq("user_email", owner).maybeSingle();
-      if (!g || g.status !== "active") { out.push({ dealId: d.id, ok: false, reason: `${owner.split("@")[0]} has no connected Gmail` }); continue; }
-    } else {
-      const { data: r } = await db.from("reps").select("telnyx_number").eq("email", owner).maybeSingle();
-      if (!r?.telnyx_number) { out.push({ dealId: d.id, ok: false, reason: `${owner.split("@")[0]} has no texting number` }); continue; }
+      if (!g || g.status !== "active") senderGap = `${owner.split("@")[0]} has no connected Gmail`;
     }
+    if (!senderGap && chans.includes("sms")) {
+      const { data: r } = await db.from("reps").select("telnyx_number").eq("email", owner).maybeSingle();
+      if (!r?.telnyx_number) senderGap = `${owner.split("@")[0]} has no texting number`;
+    }
+    if (senderGap) { out.push({ dealId: d.id, ok: false, reason: senderGap }); continue; }
     // One active campaign per deal per channel; no quick re-entry to the same campaign.
     const { data: existing } = await db
       .from("campaign_enrollments")
@@ -317,15 +336,14 @@ export async function stateTriggerCandidates(db: SupabaseClient, c: Pick<Campaig
   const activeIds = new Set((activeRows ?? []).map((s: any) => s.deal_id));
   // Pre-screen what enrollDeals would reject anyway, so permanently-ineligible
   // deals (no phone, DNC, declined texts, gated) can't crowd out new ones.
+  const chans = await campaignChannels(db, c.id, c.channel);
   rows = rows.filter((d) => {
     const ct = d.crm_contacts;
     if (!ct || ct.dnc) return false;
-    if (c.channel === "email" && ct.email_unsub) return false;
-    if (c.channel === "sms" && (ct.sms_consent === "opted_out" || ct.sms_consent === "declined")) return false;
     if (t.has_phone === "yes" || t.has_phone === "no") {
       if ((t.has_phone === "yes") !== !!contactAddress(ct, "sms")) return false;
     }
-    return !!contactAddress(ct, c.channel);
+    return chans.some((ch) => !channelBlocked(ct, ch)); // reachable on at least one channel the campaign uses
   });
   const reMax = Math.max(1, c.settings.reentry_max ?? 1);
   const reDays = Math.max(1, c.settings.reentry_days ?? c.settings.reenroll_after_days ?? 60);
@@ -563,9 +581,24 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     if (!camp || camp.status !== "active") { if (camp?.status === "archived") await exit("campaign archived"); continue; }
     if (!deal || deal.status !== "open") { await exit(`deal ${deal?.status ?? "missing"}`); continue; }
     if (contact?.dnc) { await exit("contact marked DNC"); continue; }
-    if (camp.channel === "email" && contact?.email_unsub) { await exit("opted out of email"); continue; }
-    if (camp.channel === "sms" && contact?.sms_consent === "opted_out") { await exit("texted STOP"); continue; }
-    if (camp.channel === "sms" && contact?.sms_consent === "declined") { await exit("declined texts"); continue; }
+    // Channel blocks (opt-out / no address) are judged per STEP below — a
+    // text step can be skipped while the email follow-up still goes out.
+    const steps = await getSteps(camp.id);
+    const step = steps[e.current_step] as CampaignStep | undefined;
+    const ch: "email" | "sms" = step?.channel ?? camp.channel;
+    if (step) {
+      const blocked = channelBlocked(contact, ch);
+      if (blocked) {
+        // Another reachable step later? Skip this one. Otherwise the campaign is over for them.
+        const later = steps.slice(e.current_step + 1).findIndex((s) => !channelBlocked(contact, s.channel ?? camp.channel));
+        if (later >= 0) {
+          await db.from("campaign_enrollments").update({ current_step: e.current_step + 1 + later, next_step_at: iso(Date.now()), hold_reason: null }).eq("id", e.id);
+          if (deal?.id) await db.from("crm_activities").insert({ deal_id: deal.id, contact_id: contact?.id ?? null, type: "system", subject: `📣 Campaign "${camp.name}" skipped step ${e.current_step + 1} — ${blocked}`, actor: "campaign", occurred_at: new Date().toISOString(), meta: { campaign_id: camp.id } });
+          continue;
+        }
+        await exit(blocked); continue;
+      }
+    }
     const currentOwner = await ownerEmailOf(deal);
     const owner = e.owner_email ?? currentOwner;
     if (currentOwner && owner && currentOwner !== owner) { await exit(`deal reassigned to ${currentOwner.split("@")[0]}`); continue; }
@@ -585,8 +618,8 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
       inboundSince(db, deal.id, contact?.id ?? null, since),
       manualSendsSince(db, deal.id, contact?.id ?? null, owner, since),
       db.from("campaign_sends").select("id").eq("enrollment_id", e.id).eq("step_position", e.current_step).in("status", ["draft", "approved"]).limit(1).maybeSingle().then((r) => r.data),
-      weeklyCapReached(db, contact?.id ?? null, camp.channel),
-      camp.channel === "email" ? klaviyoBusy(db, contact?.id ?? null) : Promise.resolve(false),
+      weeklyCapReached(db, contact?.id ?? null, ch),
+      ch === "email" ? klaviyoBusy(db, contact?.id ?? null) : Promise.resolve(false),
     ]);
     if (inbound.any && OPT_OUT_RE.test(inbound.text)) {
       if (camp.channel === "email" && contact?.id) await db.from("crm_contacts").update({ email_unsub: true, email_unsub_at: new Date().toISOString(), email_unsub_source: "reply keyword" }).eq("id", contact.id);
@@ -599,8 +632,6 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     // Already drafted for this step? Then nothing to do until it's approved/sent.
     if (pending) continue;
 
-    const steps = await getSteps(camp.id);
-    const step = steps[e.current_step] as CampaignStep | undefined;
     if (!step) {
       await db.from("campaign_enrollments").update({ status: "completed", exited_at: new Date().toISOString(), exit_reason: "all steps sent", hold_reason: null }).eq("id", e.id);
       continue;
@@ -627,7 +658,7 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
         continue;
       }
     }
-    const dflt = camp.channel === "sms" ? SMS_WINDOW : DEFAULT_WINDOW;
+    const dflt = ch === "sms" ? SMS_WINDOW : DEFAULT_WINDOW;
     const win = { start: camp.settings?.window_start ?? dflt.start, end: camp.settings?.window_end ?? dflt.end };
     // Phase 3: the hour this buyer actually opens email (their history), else a prior; weekdays only.
     const contactEmails = (((contact?.emails as any[]) ?? []).map((x) => String(x.value ?? "").toLowerCase()).filter(Boolean));
@@ -640,8 +671,8 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     const slotMs = slot?.at ?? intoWindow(Math.max(dueMs, Date.now()), contact?.tz_offset ?? null, win);
 
     // Content.
-    const to = contactAddress(contact, camp.channel);
-    if (!to) { await exit(camp.channel === "email" ? "no email on contact" : "no usable phone"); continue; }
+    const to = contactAddress(contact, ch);
+    if (!to) { await exit(ch === "email" ? "no email on contact" : "no usable phone"); continue; }
     let subject = step.subject ?? "";
     let body = step.body ?? "";
     let generatedBy = "macro";
@@ -661,7 +692,7 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
         const openedBy = new Set((opens ?? []).filter((o: any) => o.first_open_at).map((o: any) => o.token));
         const { generateCampaignEmail } = await import("./campaign-ai");
         const gen = await generateCampaignEmail(db, {
-          channel: camp.channel,
+          channel: ch,
           dealId: deal.id, campaignName: camp.name, stepPosition: e.current_step, stepCount: steps.length,
           prompt: step.prompt, steering: step.steering, repName, ownerEmail: owner,
           priorSends: (priorRows ?? []).map((p: any) => ({ step: p.step_position + 1, subject: p.subject, body: p.body, sentAt: p.sent_at, opened: openedBy.has(p.track_token) })),
@@ -678,7 +709,7 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     const vals = { firstName: contact?.first_name ?? null, lastName: contact?.last_name ?? null, name: contact?.name ?? null, dealTitle: deal.title ?? null, truck: deal.truck_model ?? null, repName };
     subject = fillPlaceholders(subject, vals).trim();
     body = fillPlaceholders(body, vals).trim();
-    if (!body || (camp.channel === "email" && !subject)) { await hold(Date.now() + hours(6), "step has no content"); continue; }
+    if (!body || (ch === "email" && !subject)) { await hold(Date.now() + hours(6), "step has no content"); continue; }
 
     // Written (macro) steps are the rep's own words — they send on schedule
     // without Outbox approval. AI-written steps always wait for a human
@@ -686,7 +717,7 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     const autoApprove = generatedBy !== "ai";
     const { error } = await db.from("campaign_sends").insert({
       enrollment_id: e.id, campaign_id: camp.id, step_id: step.id, step_position: e.current_step, deal_id: deal.id, contact_id: contact?.id ?? null,
-      owner_email: owner, channel: camp.channel, to_address: to, subject: camp.channel === "email" ? subject : null, body, generated_by: generatedBy,
+      owner_email: owner, channel: ch, to_address: to, subject: ch === "email" ? subject : null, body, generated_by: generatedBy,
       status: autoApprove ? "approved" : "draft", scheduled_for: iso(slotMs),
       ...(aiMeta ? { ai_meta: { ...aiMeta, timing: slot ? { hour: slot.hour, basis: slot.basis, opens: slot.opens } : null } } : {}),
       ...(autoApprove ? { approved_by: "auto", approved_at: new Date().toISOString() } : {}),

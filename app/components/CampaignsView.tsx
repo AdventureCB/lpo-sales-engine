@@ -6,7 +6,7 @@ import { PLACEHOLDERS } from "@/lib/placeholders";
 import { WEB_SIGNAL_LABELS } from "@/lib/web-signal-labels";
 
 interface Step {
-  id?: string; delay_hours: number; content_kind: "inline" | "macro" | "prompt"; macro_id: string | null;
+  id?: string; delay_hours: number; content_kind: "inline" | "macro" | "prompt"; macro_id: string | null; channel?: "email" | "sms" | null;
   subject: string; body: string; prompt: string; steering: string; conditions: { skip_if_opened_prev?: boolean; only_if_opened_prev?: boolean };
 }
 interface Campaign {
@@ -229,6 +229,11 @@ export function CampaignsView() {
                 <span style={{ fontSize: 13, color: "var(--text-3)" }}>send</span>
                 <input className="vmsel" type="number" min={0} step={1} style={{ width: 70 }} value={Math.round(s.delay_hours / 24 * 10) / 10} onChange={(e) => setStep(i, { delay_hours: Math.round(Number(e.target.value) * 24) })} />
                 <span style={{ fontSize: 13, color: "var(--text-3)" }}>days after {i === 0 ? "enrollment" : `step ${i}`} ({delayLabel(s.delay_hours)})</span>
+                <select className="vmsel" style={{ width: "auto" }} value={s.channel ?? ""} onChange={(e) => setStep(i, { channel: (e.target.value || null) as any })} title="Send this step as a text or an email. Default = the campaign's channel.">
+                  <option value="">{c.channel === "sms" ? "💬 text (campaign default)" : "✉️ email (campaign default)"}</option>
+                  <option value="sms">💬 text</option>
+                  <option value="email">✉️ email</option>
+                </select>
                 <select className="vmsel" style={{ width: "auto" }} value={s.content_kind} onChange={(e) => setStep(i, { content_kind: e.target.value as any })}>
                   <option value="inline">Write it here</option>
                   <option value="macro">Use a macro</option>
@@ -242,16 +247,16 @@ export function CampaignsView() {
               </div>
               {s.content_kind === "inline" && (
                 <div style={{ display: "grid", gap: 6 }}>
-                  {c.channel === "email" && <input className="vmsel" style={{ width: "100%" }} placeholder="Subject" value={s.subject} onChange={(e) => setStep(i, { subject: e.target.value })} />}
-                  <textarea className="vmsel" style={{ width: "100%", minHeight: c.channel === "sms" ? 80 : 140, resize: "vertical", fontFamily: "inherit", lineHeight: 1.45 }} placeholder={c.channel === "sms" ? "Write the text as the rep would (under 320 characters, plain URLs only)…" : "Write the email as the rep would…"} value={s.body} onChange={(e) => setStep(i, { body: e.target.value })} />
-                  {c.channel === "sms" && <div style={{ fontSize: 12, color: s.body.length > 320 ? "var(--crit)" : "var(--text-3)" }}>{s.body.length} / 320 characters</div>}
+                  {(s.channel ?? c.channel) === "email" && <input className="vmsel" style={{ width: "100%" }} placeholder="Subject" value={s.subject} onChange={(e) => setStep(i, { subject: e.target.value })} />}
+                  <textarea className="vmsel" style={{ width: "100%", minHeight: (s.channel ?? c.channel) === "sms" ? 80 : 140, resize: "vertical", fontFamily: "inherit", lineHeight: 1.45 }} placeholder={(s.channel ?? c.channel) === "sms" ? "Write the text as the rep would (under 320 characters, plain URLs only)…" : "Write the email as the rep would…"} value={s.body} onChange={(e) => setStep(i, { body: e.target.value })} />
+                  {(s.channel ?? c.channel) === "sms" && <div style={{ fontSize: 12, color: s.body.length > 320 ? "var(--crit)" : "var(--text-3)" }}>{s.body.length} / 320 characters</div>}
                   <div style={{ fontSize: 12, color: "var(--text-3)" }}>Placeholders: {PLACEHOLDERS.map((p) => <code key={p.token} style={{ marginRight: 6 }}>{p.token}</code>)}</div>
                 </div>
               )}
               {s.content_kind === "macro" && (
                 <select className="vmsel" style={{ width: "100%" }} value={s.macro_id ?? ""} onChange={(e) => setStep(i, { macro_id: e.target.value || null })}>
                   <option value="">Pick an email macro…</option>
-                  {data.macros.filter((m) => m.channel === "any" || m.channel === c.channel).map((m) => <option key={m.id} value={m.id}>{m.name}{m.subject ? ` — ${m.subject}` : ""}</option>)}
+                  {data.macros.filter((m) => m.channel === "any" || m.channel === (s.channel ?? c.channel)).map((m) => <option key={m.id} value={m.id}>{m.name}{m.subject ? ` — ${m.subject}` : ""}</option>)}
                 </select>
               )}
               {s.content_kind === "prompt" && (
@@ -259,7 +264,7 @@ export function CampaignsView() {
                   <textarea className="vmsel" style={{ width: "100%", minHeight: 90, resize: "vertical", fontFamily: "inherit" }} placeholder="What this email should accomplish, roughly — the AI writes it per deal from everything it knows about them." value={s.prompt} onChange={(e) => setStep(i, { prompt: e.target.value })} />
                   <input className="vmsel" style={{ width: "100%" }} placeholder="Steering (optional): tone, length, must-mention, never-say…" value={s.steering} onChange={(e) => setStep(i, { steering: e.target.value })} />
                   <div style={{ fontSize: 12, color: "var(--text-3)" }}>Written per deal from the profile, calls, notes and signals, in the rep's voice, with the no-AI-tells style rules enforced. Every AI email waits for approval in the Outbox; written steps send on schedule without approval.</div>
-                  <PromptPreview prompt={s.prompt} steering={s.steering} campaignName={c.name} stepPosition={i} stepCount={steps.length} channel={c.channel} campaignId={c.id} trigger={c.trigger} settings={c.settings} />
+                  <PromptPreview prompt={s.prompt} steering={s.steering} campaignName={c.name} stepPosition={i} stepCount={steps.length} channel={s.channel ?? c.channel} campaignId={c.id} trigger={c.trigger} settings={c.settings} />
                 </div>
               )}
               {i > 0 && (
