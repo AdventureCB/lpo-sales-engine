@@ -29,6 +29,8 @@ export function OutboxView() {
   // Admins open on the whole team's queue (remembered per browser); reps always see their own.
   const [scope, setScopeState] = useState<string>(() => { try { return localStorage.getItem("outboxScope") ?? "team"; } catch { return "team"; } });
   const setScope = (v: string) => { setScopeState(v); try { localStorage.setItem("outboxScope", v); } catch {} };
+  // Campaign filter (all tabs + bulk approve). "" = every campaign.
+  const [campaignFilter, setCampaignFilter] = useState<string>("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { subject: string; body: string }>>({});
@@ -64,7 +66,17 @@ export function OutboxView() {
     load();
   };
 
-  const items = data?.items ?? [];
+  const allItems = data?.items ?? [];
+  // Campaigns present in the loaded queue, with how many drafts are waiting in each.
+  // (Summary-table campaigns are listed too, so clicking a row always filters,
+  // even when that campaign has nothing in the 14-day queue.)
+  const campaignOptions = Object.values([...allItems.map((i) => ({ id: i.campaignId, name: i.campaign, status: i.status })), ...(data?.summary ?? []).map((c) => ({ id: c.id, name: c.name, status: "" }))].reduce((acc, i) => {
+    const o = acc[i.id] ?? (acc[i.id] = { id: i.id, name: i.name || "(unnamed)", pending: 0, total: 0 });
+    if (i.status) { o.total++; if (i.status === "draft") o.pending++; }
+    return acc;
+  }, {} as Record<string, { id: string; name: string; pending: number; total: number }>)).sort((a, b) => b.pending - a.pending || b.total - a.total || a.name.localeCompare(b.name));
+  const filterActive = campaignFilter !== "";
+  const items = filterActive ? allItems.filter((i) => i.campaignId === campaignFilter) : allItems;
   const pending = items.filter((i) => i.status === "draft");
   const approved = items.filter((i) => i.status === "approved");
   const recent = items.filter((i) => ["sent", "failed", "skipped"].includes(i.status)).sort((a, b) => (b.sentAt ?? b.createdAt).localeCompare(a.sentAt ?? a.createdAt)).slice(0, 200);
@@ -123,6 +135,13 @@ export function OutboxView() {
             {data.reps.map((r) => <option key={r.email} value={`rep:${r.email}`}>{r.name}</option>)}
           </select>
         )}
+        {campaignOptions.length > 1 && (
+          <select className="vmsel" style={{ width: "auto", maxWidth: 320 }} value={filterActive ? campaignFilter : ""} onChange={(e) => setCampaignFilter(e.target.value)} title="Show one campaign's sends">
+            <option value="">All campaigns ({allItems.filter((i) => i.status === "draft").length} waiting)</option>
+            {campaignOptions.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.pending} waiting · {c.total} total)</option>)}
+          </select>
+        )}
+        {filterActive && <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 12.5 }} onClick={() => setCampaignFilter("")}>✕ Clear filter</button>}
         {msg && <span style={{ fontSize: 13, color: msg.startsWith("⚠") ? "var(--crit)" : "var(--good)" }}>{msg}</span>}
         <Link href="/settings/campaigns" className="btn ghost" style={{ marginLeft: "auto", padding: "6px 12px", fontSize: 13 }}>📣 Campaigns</Link>
       </div>
@@ -145,8 +164,9 @@ export function OutboxView() {
                     const leftN = left.reduce((n, [, v]) => n + v, 0);
                     const td: React.CSSProperties = { padding: "8px 10px", textAlign: "right", borderTop: "1px solid var(--border-soft)", fontVariantNumeric: "tabular-nums" };
                     return (
-                      <tr key={c.id}>
-                        <td style={{ ...td, textAlign: "left" }}><b>{c.name}</b> <span style={{ color: "var(--text-3)", fontSize: 12 }}>{c.channel === "sms" ? "💬 text" : "✉️ email"}{c.status !== "active" ? ` · ${c.status}` : ""}</span></td>
+                      <tr key={c.id} onClick={() => setCampaignFilter(campaignFilter === c.id ? "" : c.id)} title={campaignFilter === c.id ? "Click to show all campaigns" : "Click to show only this campaign's sends"}
+                        style={{ cursor: "pointer", background: campaignFilter === c.id ? "var(--surface-2)" : undefined }}>
+                        <td style={{ ...td, textAlign: "left" }}>{campaignFilter === c.id ? "▸ " : ""}<b>{c.name}</b> <span style={{ color: "var(--text-3)", fontSize: 12 }}>{c.channel === "sms" ? "💬 text" : "✉️ email"}{c.status !== "active" ? ` · ${c.status}` : ""}</span></td>
                         <td style={td}>{c.active}</td>
                         <td style={td}>{c.enrolled}</td>
                         <td style={{ ...td, fontWeight: c.awaiting ? 700 : 400 }}>{c.awaiting}</td>
@@ -176,7 +196,7 @@ export function OutboxView() {
           {view === "pending" && data.isAdmin && pending.length > 1 && (
             <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 10 }}>
               <button className="btn ghost" style={{ padding: "5px 12px", fontSize: 13 }} disabled={bulkBusy} onClick={async () => {
-                if (!confirm(`Approve all ${pending.length} drafts as written? Each sends at its scheduled time from the deal owner's account.`)) return;
+                if (!confirm(`Approve all ${pending.length} drafts${filterActive ? ` in "${campaignOptions.find((c) => c.id === campaignFilter)?.name}"` : ""} as written? Each sends at its scheduled time from the deal owner's account.`)) return;
                 setBulkBusy(true);
                 let ok = 0;
                 for (const it of pending) {
@@ -186,13 +206,13 @@ export function OutboxView() {
                 setBulkBusy(false);
                 setMsg(`Approved ${ok} of ${pending.length} ✓`);
                 load();
-              }}>{bulkBusy ? "Approving…" : `✓ Approve all ${pending.length}`}</button>
+              }}>{bulkBusy ? "Approving…" : `✓ Approve all ${pending.length}${filterActive ? " in this campaign" : ""}`}</button>
               <span style={{ fontSize: 12, color: "var(--text-3)" }}>Approving on a rep&apos;s behalf sends from their account; your name is recorded as the approver.</span>
             </div>
           )}
-          {view === "pending" && (pending.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing waiting. 🎉 Written (macro) campaigns skip approval and go straight to Scheduled.</div> : pending.map((i) => card(i, true)))}
-          {view === "scheduled" && (approved.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing scheduled.</div> : approved.map((i) => card(i, false)))}
-          {view === "sent" && (recent.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing sent in the last 14 days.</div> : recent.map((i) => card(i, false)))}
+          {view === "pending" && (pending.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>{filterActive ? "Nothing waiting in this campaign." : "Nothing waiting. 🎉 Written (macro) campaigns skip approval and go straight to Scheduled."}</div> : pending.map((i) => card(i, true)))}
+          {view === "scheduled" && (approved.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing scheduled{filterActive ? " in this campaign" : ""}.</div> : approved.map((i) => card(i, false)))}
+          {view === "sent" && (recent.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing sent in the last 14 days{filterActive ? " in this campaign" : ""}.</div> : recent.map((i) => card(i, false)))}
         </>
       )}
     </div>
