@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { callClaudeTool, logAiUsage } from "./ai";
 import { loadAiConfig } from "./ai-profiler";
-import { buildCommContext, budgetOk, COMPANY, loadDealContext } from "./ai-scripts";
+import { buildCommContext, COMPANY, loadDealContext } from "./ai-scripts";
 import { steeringForDeal } from "./ai-hypotheses";
 import { bookingBase, repBookingUrl } from "./booking";
 import { describePhoneLocation, locationFromPhone } from "./area-codes";
@@ -175,7 +175,7 @@ export async function generateCampaignEmail(
   const cfg = await loadAiConfig(db);
   const ctx = await loadDealContext(db, args.dealId);
   if (!ctx) throw new Error("deal not found");
-  if (!(await budgetOk(db, cfg.monthly_budget_cents))) throw new Error("monthly AI budget reached");
+  // Budget is advisory (Kyle 12/28): no gate here.
   const tier = cfg.models.drafts ?? "sonnet";
   const [commContext, { data: rules }, steer, links] = await Promise.all([
     buildCommContext(db),

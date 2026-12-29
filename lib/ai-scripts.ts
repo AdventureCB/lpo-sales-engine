@@ -191,7 +191,6 @@ export async function generateCallScript(
   if (cached && (ctx.profile?.scripts as any)?.call_version === version && !opts.force) {
     return { ok: true, script: cached, cached: true };
   }
-  if (!(await budgetOk(db, cfg.monthly_budget_cents))) return { ok: false, reason: "monthly AI budget reached" };
 
   // Approved style rules (call channel) + this rep's coaching focus from the
   // call-review patterns rollup — the script compensates for their known gap.
@@ -309,7 +308,6 @@ export async function generateDraft(
     const draftId = await logDraftEvent(db, { dealId, kind, themeKey: theme?.key ?? null, direction: null, rep: repName, body: cached.body });
     return { ok: true, draft: cached, cached: true, draftId };
   }
-  if (!(await budgetOk(db, cfg.monthly_budget_cents))) return { ok: false, reason: "monthly AI budget reached" };
 
   const commContext = await buildCommContext(db);
   const steer = await steeringForDeal(db, dealId).catch(() => ({ patterns: [], themeBoosts: {} }));

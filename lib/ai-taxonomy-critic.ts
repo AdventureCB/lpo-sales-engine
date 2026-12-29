@@ -130,7 +130,6 @@ export async function runTaxonomyReview(
   opts: { bootstrap?: boolean } = {}
 ): Promise<{ ok: boolean; reason?: string; batchId?: string; count?: number; noChangesReason?: string }> {
   const cfg = await loadAiConfig(db);
-  if ((await monthToDateSpendCents(db)) >= cfg.monthly_budget_cents) return { ok: false, reason: "monthly AI budget reached" };
 
   const [{ data: archs }, { data: attrs }] = await Promise.all([
     db.from("deal_archetypes").select("*").order("sort_order"),

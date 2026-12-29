@@ -134,7 +134,6 @@ async function gatherEvidence(db: SupabaseClient) {
 
 export async function runDraftReview(db: SupabaseClient): Promise<{ ok: boolean; reason?: string; proposals?: number; noChanges?: string }> {
   const cfg = await loadAiConfig(db);
-  if ((await monthToDateSpendCents(db)) >= cfg.monthly_budget_cents) return { ok: false, reason: "monthly AI budget reached" };
   const ev = await gatherEvidence(db);
   if (ev.totalEvents < 10) return { ok: false, reason: `only ${ev.totalEvents} drafts logged — need ~10+ before a review is meaningful` };
 
