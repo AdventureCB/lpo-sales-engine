@@ -49,7 +49,8 @@ export async function GET(req: NextRequest) {
 
   const items = [
     ...(sms.data ?? []).map((m: any) => ({
-      id: `sms:${m.id}`, kind: "sms" as const, direction: m.direction === "inbound" ? "inbound" : "outbound", at: m.sent_at,
+      id: `sms:${m.id}`, kind: "sms" as const, // sms_messages uses incoming/outgoing (migration 00031) — map, don't assume.
+      direction: m.direction === "incoming" || m.direction === "inbound" ? "inbound" : "outbound", at: m.sent_at,
       rep: m.rep_id ? repById.get(m.rep_id) ?? null : null, subject: null as string | null,
       body: m.body ?? (Array.isArray(m.media) && m.media.length ? "📎 media" : ""), status: m.status ?? null,
     })),

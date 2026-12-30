@@ -387,17 +387,20 @@ function HistoryRow({ item, who }: { item: HistoryItem; who: string }) {
   const when = item.at ? new Date(item.at).toLocaleString("en-US", { month: "short", day: "numeric", year: new Date(item.at).getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "numeric", minute: "2-digit" }) : "—";
   const body = (item.body ?? "").replace(/\s+/g, " ").trim();
   const long = body.length > 220;
+  // Chat-style: the owner's messages sit left in green, ours sit right in the
+  // accent tint — direction is readable at a glance, not just from a label.
+  const accent = inbound ? "var(--good, #3aa76d)" : "var(--accent, #d95b31)";
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "20px 1fr", gap: 8, padding: "5px 0", borderTop: "1px solid var(--border-soft)", fontSize: 13 }}>
-      <span title={item.kind === "sms" ? "Text" : "Email"} style={{ lineHeight: "18px" }}>{item.kind === "sms" ? "💬" : "✉️"}</span>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", color: "var(--text-3)", fontSize: 12 }}>
-          <b style={{ color: inbound ? "var(--good, #3aa76d)" : "var(--text-2)" }}>{inbound ? `${who} →` : `${item.rep ?? "us"} →`}</b>
+    <div style={{ display: "flex", justifyContent: inbound ? "flex-start" : "flex-end", padding: "4px 0" }}>
+      <div style={{ maxWidth: "88%", minWidth: 0, borderLeft: inbound ? `3px solid ${accent}` : undefined, borderRight: inbound ? undefined : `3px solid ${accent}`, background: inbound ? "rgba(58,167,109,0.10)" : "rgba(217,91,49,0.10)", borderRadius: 8, padding: "6px 10px", fontSize: 13 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 12, color: "var(--text-3)" }}>
+          <b style={{ color: accent }}>{inbound ? `⬅ ${who} wrote` : `➡ ${item.rep ?? "we"} sent`}</b>
+          <span>{item.kind === "sms" ? "💬 text" : "✉️ email"}</span>
           <span>{when}</span>
           {item.status === "failed" && <span style={{ color: "var(--crit)" }}>failed</span>}
         </div>
-        {item.subject && <div style={{ fontWeight: 600 }}>{item.subject}</div>}
-        <div style={{ color: "var(--text-2)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+        {item.subject && <div style={{ fontWeight: 600, marginTop: 2 }}>{item.subject}</div>}
+        <div style={{ color: "var(--text-2)", whiteSpace: "pre-wrap", wordBreak: "break-word", marginTop: 2 }}>
           {expanded || !long ? body : `${body.slice(0, 220)}…`}
           {long && <button className="btn ghost" style={{ padding: "0 6px", fontSize: 12, marginLeft: 6 }} onClick={() => setExpanded((v) => !v)}>{expanded ? "less" : "more"}</button>}
         </div>
