@@ -31,7 +31,19 @@ const fmtDelay = (h: number) => (h === 0 ? "immediately" : h % 24 === 0 ? `${h /
 const pctOf = (n: number, d: number) => (d > 0 ? `${Math.round((100 * n) / d)}%` : "—");
 
 export function OutboxView() {
-  const [data, setData] = useState<{ isAdmin: boolean; me: string; scope: string; reps: { email: string; name: string }[]; items: Item[]; summary?: Summary[] } | null>(null);
+  const [data, setData] = useState<{ isAdmin: boolean; me: string; scope: string; reps: { email: string; name: string }[]; items: Item[]; summary?: Summary[]; window?: { from: string | null; to: string | null; enrolled: number } | null } | null>(null);
+  // Analytics window for the summary table (remembered per browser). A
+  // cohort: people ENROLLED in the window, with their sends and replies.
+  const [range, setRangeState] = useState<string>(() => { try { return localStorage.getItem("outboxRange") ?? "all"; } catch { return "all"; } });
+  const [custom, setCustomState] = useState<{ from: string; to: string }>(() => { try { return JSON.parse(localStorage.getItem("outboxRangeCustom") ?? "null") ?? { from: "", to: "" }; } catch { return { from: "", to: "" }; } });
+  const setRange = (v: string) => { setRangeState(v); try { localStorage.setItem("outboxRange", v); } catch {} };
+  const setCustom = (v: { from: string; to: string }) => { setCustomState(v); try { localStorage.setItem("outboxRangeCustom", JSON.stringify(v)); } catch {} };
+  const windowQs = (() => {
+    const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    if (range === "custom") return (custom.from ? `&from=${custom.from}` : "") + (custom.to ? `&to=${custom.to}` : "");
+    const n = Number(range);
+    return Number.isFinite(n) && n > 0 ? `&from=${day(Date.now() - (n - 1) * 86_400_000)}&to=${day(Date.now())}` : "";
+  })();
   const [view, setView] = useState<"pending" | "scheduled" | "sent">("pending");
   // Admins open on the whole team's queue (remembered per browser); reps always see their own.
   const [scope, setScopeState] = useState<string>(() => { try { return localStorage.getItem("outboxScope") ?? "team"; } catch { return "team"; } });
@@ -47,7 +59,7 @@ export function OutboxView() {
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    fetch(`/api/campaigns/outbox?scope=${encodeURIComponent(scope)}`)
+    fetch(`/api/campaigns/outbox?scope=${encodeURIComponent(scope)}${windowQs}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d) => {
         setData(d); setErr(null);
@@ -56,7 +68,7 @@ export function OutboxView() {
         if (!d.isAdmin || d.scope === "team") publishNotifs(getNotifs(), (d.items ?? []).filter((i: Item) => i.status === "draft").length);
       })
       .catch((e) => setErr(String(e)));
-  }, [scope]);
+  }, [scope, windowQs]);
   useEffect(() => { load(); }, [load]);
 
   const act = async (item: Item, action: string, extra: Record<string, unknown> = {}) => {
@@ -162,9 +174,29 @@ export function OutboxView() {
       {!data && !err && <p className="viewsub">Loading…</p>}
       {data && (
         <>
-          {(data.summary ?? []).length > 0 && (
+          {((data.summary ?? []).length > 0 || range !== "all") && (
             <div className="card" style={{ padding: 0, overflowX: "auto", marginBottom: 16 }}>
-              <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 10px 4px", fontSize: 12.5, color: "var(--text-3)" }}>
+                <span>Enrolled</span>
+                <select className="vmsel" style={{ width: "auto", fontSize: 12.5, padding: "3px 8px" }} value={range} onChange={(e) => setRange(e.target.value)} title="Which people the numbers cover: those who entered the campaign in this window">
+                  <option value="all">all time</option>
+                  <option value="7">last 7 days</option>
+                  <option value="14">last 14 days</option>
+                  <option value="30">last 30 days</option>
+                  <option value="90">last 90 days</option>
+                  <option value="custom">custom…</option>
+                </select>
+                {range === "custom" && (
+                  <>
+                    <input className="vmsel" type="date" style={{ width: "auto", fontSize: 12.5, padding: "3px 8px" }} value={custom.from} max={custom.to || undefined} onChange={(e) => setCustom({ ...custom, from: e.target.value })} />
+                    <span>to</span>
+                    <input className="vmsel" type="date" style={{ width: "auto", fontSize: 12.5, padding: "3px 8px" }} value={custom.to} min={custom.from || undefined} onChange={(e) => setCustom({ ...custom, to: e.target.value })} />
+                  </>
+                )}
+                {data.window && <span>· {data.window.enrolled} enrolled {data.window.from ?? "…"} → {data.window.to ?? "…"}</span>}
+              </div>
+              {(data.summary ?? []).length === 0 && <div style={{ padding: "4px 10px 10px", fontSize: 13, color: "var(--text-3)" }}>Nobody was enrolled in this window.</div>}
+              {(data.summary ?? []).length > 0 && <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13 }}>
                 <thead>
                   <tr style={{ color: "var(--text-3)", fontSize: 12 }}>
                     <th style={{ width: 28 }} />
@@ -209,9 +241,9 @@ export function OutboxView() {
                     </Fragment>);
                   })}
                 </tbody>
-              </table>
+              </table>}
               <div style={{ padding: "6px 10px 8px", fontSize: 11.5, color: "var(--text-3)" }}>
-                All-time, {data.scope === "mine" ? "your deals" : data.scope === "team" ? "whole team" : "this rep"}. <b>Replied</b> = the customer answered and the campaign handed the conversation back to the rep. Text opens and clicks aren&apos;t trackable.
+                {data.window ? "People enrolled in the window above" : "All-time"}, {data.scope === "mine" ? "your deals" : data.scope === "team" ? "whole team" : "this rep"}. <b>Replied</b> = the customer answered and the campaign handed the conversation back to the rep. Text opens and clicks aren&apos;t trackable.
               </div>
             </div>
           )}

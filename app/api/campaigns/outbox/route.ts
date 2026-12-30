@@ -21,7 +21,13 @@ export async function GET(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const db = supabaseAdmin();
   const isAdmin = user.role === "admin";
-  const scope = new URL(req.url).searchParams.get("scope") ?? "mine";
+  const url = new URL(req.url);
+  const scope = url.searchParams.get("scope") ?? "mine";
+  // Analytics window (summary + per-step): a COHORT of people enrolled in
+  // [from, to]; their sends and replies follow them. Absent = all time.
+  const parseDay = (v: string | null, end: boolean) => { if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null; const t = Date.parse(`${v}T${end ? "23:59:59.999" : "00:00:00"}Z`); return Number.isFinite(t) ? t : null; };
+  const winFrom = parseDay(url.searchParams.get("from"), false);
+  const winTo = parseDay(url.searchParams.get("to"), true);
   let q = db
     .from("campaign_sends")
     .select("id, enrollment_id, campaign_id, step_position, deal_id, contact_id, owner_email, channel, to_address, subject, body, generated_by, ai_meta, status, scheduled_for, approved_by, approved_at, edited, sent_at, error, created_at, campaigns ( name, mode ), crm_deals ( title, truck_model, crm_stages ( name ) ), crm_contacts ( name )")
@@ -47,7 +53,7 @@ export async function GET(req: NextRequest) {
     for (let f = 0; ; f += 1000) { const { data: d } = await build(f, f + 999); all.push(...(d ?? [])); if (!d || d.length < 1000) break; }
     return all;
   };
-  const [allEnrs, allSends, camps, allSteps, replies] = await Promise.all([
+  const [allEnrsRaw, allSendsRaw, camps, allSteps, repliesRaw] = await Promise.all([
     pageAll((f, t) => { let q2 = db.from("campaign_enrollments").select("id, campaign_id, status, exit_reason, enrolled_at, current_step").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
     pageAll((f, t) => { let q2 = db.from("campaign_sends").select("campaign_id, enrollment_id, step_position, channel, status, sent_at, track_token, edited, generated_by").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
     db.from("campaigns").select("id, name, channel, status, settings").neq("status", "archived").then((r) => r.data ?? []),
@@ -56,6 +62,12 @@ export async function GET(req: NextRequest) {
     // the first send), not exit reasons — see migration 00182.
     db.rpc("campaign_replies", { p_owner: ownerFilter, p_active_only: false }).then((r) => (r.data ?? []) as any[]),
   ]);
+  const [allEnrs, allSends, replies] = (() => {
+    if (winFrom == null && winTo == null) return [allEnrsRaw, allSendsRaw, repliesRaw] as const;
+    const enrs = allEnrsRaw.filter((e: any) => { const t = Date.parse(e.enrolled_at ?? ""); return Number.isFinite(t) && (winFrom == null || t >= winFrom) && (winTo == null || t <= winTo); });
+    const keep = new Set(enrs.map((e: any) => e.id));
+    return [enrs, allSendsRaw.filter((x: any) => keep.has(x.enrollment_id)), repliesRaw.filter((r: any) => keep.has(r.enrollment_id))] as const;
+  })();
   const repliedAt = new Map<string, string>(replies.map((r: any) => [r.enrollment_id, r.first_reply_at]));
   const tokens = allSends.map((x: any) => x.track_token).filter(Boolean);
   const opened = new Set<string>(), clicked = new Set<string>();
@@ -145,6 +157,7 @@ export async function GET(req: NextRequest) {
     scope: isAdmin ? scope : "mine",
     reps,
     summary,
+    window: winFrom == null && winTo == null ? null : { from: winFrom ? new Date(winFrom).toISOString().slice(0, 10) : null, to: winTo ? new Date(winTo).toISOString().slice(0, 10) : null, enrolled: allEnrs.length },
     items: (data ?? []).map((s: any) => ({
       id: s.id, enrollmentId: s.enrollment_id, campaignId: s.campaign_id, campaign: s.campaigns?.name ?? "", mode: s.campaigns?.mode ?? "macro",
       step: s.step_position + 1, dealId: s.deal_id, dealTitle: s.crm_deals?.title ?? null, stage: s.crm_deals?.crm_stages?.name ?? null, truck: s.crm_deals?.truck_model ?? null,
