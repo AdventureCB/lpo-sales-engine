@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { getNotifs, publishNotifs } from "./notifStore";
 
@@ -20,7 +20,14 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US",
  * scheduled slot or now), edit first, skip the step, reject, or stop the
  * whole campaign for that deal. Reps see their own; admins can scope.
  */
-interface Summary { id: string; name: string; channel: string; status: string; enrolled: number; active: number; completed: number; exits: Record<string, number>; replied: number; awaiting: number; scheduled: number; sent: number; sent7d: number; failed: number; skipped: number; opened: number; clicked: number }
+interface StepStat {
+  position: number; channel: string; kind: "ai" | "written"; delayHours: number;
+  reached: number; waitingHere: number; awaiting: number; scheduled: number; sent: number; sent7d: number;
+  failed: number; skipped: number; rejected: number; edited: number; opened: number | null; clicked: number | null;
+  replied: number; leftAfter: Record<string, number>; completedAfter: number | null;
+}
+interface Summary { id: string; name: string; channel: string; status: string; enrolled: number; active: number; completed: number; exits: Record<string, number>; replied: number; awaiting: number; scheduled: number; sent: number; sent7d: number; failed: number; skipped: number; opened: number; clicked: number; steps?: StepStat[] }
+const fmtDelay = (h: number) => (h === 0 ? "immediately" : h % 24 === 0 ? `${h / 24}d` : h < 48 ? `${h}h` : `${Math.round(h / 24)}d`);
 const pctOf = (n: number, d: number) => (d > 0 ? `${Math.round((100 * n) / d)}%` : "—");
 
 export function OutboxView() {
@@ -31,6 +38,8 @@ export function OutboxView() {
   const setScope = (v: string) => { setScopeState(v); try { localStorage.setItem("outboxScope", v); } catch {} };
   // Campaign filter (all tabs + bulk approve). "" = every campaign.
   const [campaignFilter, setCampaignFilter] = useState<string>("");
+  // Summary rows expand to a per-step funnel (▸ chevron; row click still filters).
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [bulkBusy, setBulkBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { subject: string; body: string }>>({});
@@ -155,6 +164,7 @@ export function OutboxView() {
               <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13 }}>
                 <thead>
                   <tr style={{ color: "var(--text-3)", fontSize: 12 }}>
+                    <th style={{ width: 28 }} />
                     {["Campaign", "In it now", "Enrolled", "Waiting", "Scheduled", "Sent (7d)", "Replied", "Opened", "Clicked", "Left early", "Failed"].map((h, i) => <th key={h} style={{ padding: "8px 10px", textAlign: i ? "right" : "left", whiteSpace: "nowrap" }}>{h}</th>)}
                   </tr>
                 </thead>
@@ -163,10 +173,18 @@ export function OutboxView() {
                     const left = Object.entries(c.exits).filter(([k]) => k !== "replied");
                     const leftN = left.reduce((n, [, v]) => n + v, 0);
                     const td: React.CSSProperties = { padding: "8px 10px", textAlign: "right", borderTop: "1px solid var(--border-soft)", fontVariantNumeric: "tabular-nums" };
-                    return (
-                      <tr key={c.id} onClick={() => setCampaignFilter(campaignFilter === c.id ? "" : c.id)} title={campaignFilter === c.id ? "Click to show all campaigns" : "Click to show only this campaign's sends"}
+                    const isOpen = !!expanded[c.id];
+                    const steps = c.steps ?? [];
+                    return (<Fragment key={c.id}>
+                      <tr onClick={() => setCampaignFilter(campaignFilter === c.id ? "" : c.id)} title={campaignFilter === c.id ? "Click to show all campaigns" : "Click to show only this campaign's sends"}
                         style={{ cursor: "pointer", background: campaignFilter === c.id ? "var(--surface-2)" : undefined }}>
-                        <td style={{ ...td, textAlign: "left" }}>{campaignFilter === c.id ? "▸ " : ""}<b>{c.name}</b> <span style={{ color: "var(--text-3)", fontSize: 12 }}>{c.channel === "sms" ? "💬 text" : "✉️ email"}{c.status !== "active" ? ` · ${c.status}` : ""}</span></td>
+                        <td style={{ ...td, textAlign: "center", padding: "8px 4px" }}>
+                          {steps.length > 0 && (
+                            <button className="btn ghost" style={{ padding: "0 6px", fontSize: 13, lineHeight: "20px" }} title={isOpen ? "Hide per-step stats" : "Show per-step stats"}
+                              onClick={(e) => { e.stopPropagation(); setExpanded((x) => ({ ...x, [c.id]: !isOpen })); }}>{isOpen ? "▾" : "▸"}</button>
+                          )}
+                        </td>
+                        <td style={{ ...td, textAlign: "left" }}>{campaignFilter === c.id ? "● " : ""}<b>{c.name}</b> <span style={{ color: "var(--text-3)", fontSize: 12 }}>{c.channel === "sms" ? "💬 text" : "✉️ email"}{c.status !== "active" ? ` · ${c.status}` : ""}</span></td>
                         <td style={td}>{c.active}</td>
                         <td style={td}>{c.enrolled}</td>
                         <td style={{ ...td, fontWeight: c.awaiting ? 700 : 400 }}>{c.awaiting}</td>
@@ -178,7 +196,14 @@ export function OutboxView() {
                         <td style={td} title={left.map(([k, v]) => `${k}: ${v}`).join("\n") || undefined}>{leftN}{leftN ? <span style={{ color: "var(--text-3)", fontSize: 11.5 }}> ({left.map(([k, v]) => `${v} ${k}`).join(", ")})</span> : ""}</td>
                         <td style={{ ...td, color: c.failed ? "var(--crit)" : undefined }}>{c.failed}</td>
                       </tr>
-                    );
+                      {isOpen && (
+                        <tr>
+                          <td colSpan={12} style={{ padding: "0 10px 10px 38px", borderTop: "1px solid var(--border-soft)", background: "var(--surface-2)" }}>
+                            <StepFunnel steps={steps} enrolled={c.enrolled} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>);
                   })}
                 </tbody>
               </table>
@@ -215,6 +240,72 @@ export function OutboxView() {
           {view === "sent" && (recent.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing sent in the last 14 days{filterActive ? " in this campaign" : ""}.</div> : recent.map((i) => card(i, false)))}
         </>
       )}
+    </div>
+  );
+}
+
+
+/** Per-step funnel under an expanded campaign row: how many people reached
+ *  each step, what happened to the send, and what happened to them after. */
+function StepFunnel({ steps, enrolled }: { steps: StepStat[]; enrolled: number }) {
+  const th: React.CSSProperties = { padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap", color: "var(--text-3)", fontSize: 11.5, fontWeight: 600 };
+  const td: React.CSSProperties = { padding: "5px 8px", textAlign: "right", fontVariantNumeric: "tabular-nums", borderTop: "1px solid var(--border-soft)", fontSize: 12.5 };
+  const dim: React.CSSProperties = { color: "var(--text-3)", fontWeight: 400 };
+  const pct = (n: number | null, d: number) => (n == null ? "—" : d > 0 ? `${Math.round((100 * n) / d)}%` : "—");
+  return (
+    <div style={{ marginTop: 6 }}>
+      <table style={{ borderCollapse: "collapse", width: "100%" }}>
+        <thead>
+          <tr>
+            <th style={{ ...th, textAlign: "left" }}>Step</th>
+            <th style={{ ...th, textAlign: "left" }}>When</th>
+            <th style={th} title="People whose next send is this step and nothing is drafted yet">Not drafted</th>
+            <th style={th} title="Distinct people a send was created for at this step">Reached</th>
+            <th style={th}>Waiting</th>
+            <th style={th}>Scheduled</th>
+            <th style={th}>Sent (7d)</th>
+            <th style={th} title="Of what was sent, how many were edited before approval (a signal the draft needed work)">Edited</th>
+            <th style={th} title="Replies that arrived after this step and before the next one">Replied</th>
+            <th style={th}>Opened</th>
+            <th style={th}>Clicked</th>
+            <th style={th} title="Skipped or rejected in the Outbox">Skipped</th>
+            <th style={th}>Failed</th>
+            <th style={th} title="People who left the campaign with this as their last step (replies not counted — those are above)">Left after</th>
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((s) => {
+            const left = Object.entries(s.leftAfter);
+            const leftN = left.reduce((n, [, v]) => n + v, 0);
+            return (
+              <tr key={s.position}>
+                <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>
+                  <b>Step {s.position + 1}</b> <span style={dim}>{s.channel === "sms" ? "💬" : "✉️"} {s.kind === "ai" ? "AI" : "written"}</span>
+                </td>
+                <td style={{ ...td, textAlign: "left", ...dim }}>{s.position === 0 ? (s.delayHours === 0 ? "on enrollment" : `${fmtDelay(s.delayHours)} after enrollment`) : `${fmtDelay(s.delayHours)} after step ${s.position}`}</td>
+                <td style={{ ...td, ...(s.waitingHere ? {} : dim) }}>{s.waitingHere}</td>
+                <td style={td}>{s.reached} <span style={dim}>{pct(s.reached, enrolled)}</span></td>
+                <td style={{ ...td, fontWeight: s.awaiting ? 700 : 400 }}>{s.awaiting}</td>
+                <td style={td}>{s.scheduled}</td>
+                <td style={td}>{s.sent} <span style={dim}>({s.sent7d})</span></td>
+                <td style={td}>{s.sent ? <>{s.edited} <span style={dim}>{pct(s.edited, s.sent)}</span></> : "—"}</td>
+                <td style={{ ...td, color: s.replied ? "var(--good)" : undefined, fontWeight: s.replied ? 700 : 400 }}>{s.replied} <span style={dim}>{pct(s.replied, s.sent)}</span></td>
+                <td style={td}>{s.opened == null ? "—" : <>{s.opened} <span style={dim}>{pct(s.opened, s.sent)}</span></>}</td>
+                <td style={td}>{s.clicked == null ? "—" : <>{s.clicked} <span style={dim}>{pct(s.clicked, s.sent)}</span></>}</td>
+                <td style={td}>{s.skipped + s.rejected}{s.rejected ? <span style={dim}> ({s.rejected} rejected)</span> : ""}</td>
+                <td style={{ ...td, color: s.failed ? "var(--crit)" : undefined }}>{s.failed}</td>
+                <td style={td} title={left.map(([k, v]) => `${k}: ${v}`).join("\n") || undefined}>
+                  {leftN}{leftN ? <span style={{ ...dim, fontSize: 11 }}> ({left.map(([k, v]) => `${v} ${k}`).join(", ")})</span> : ""}
+                  {s.completedAfter != null && s.completedAfter > 0 ? <span style={{ ...dim, fontSize: 11 }}> · {s.completedAfter} finished</span> : ""}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div style={{ fontSize: 11 , color: "var(--text-3)", marginTop: 4 }}>
+        Reached % is of everyone ever enrolled. Replied / Opened / Clicked / Edited % are of this step&apos;s sends. A reply counts toward the last step sent before it arrived.
+      </div>
     </div>
   );
 }

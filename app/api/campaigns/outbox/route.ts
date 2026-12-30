@@ -47,10 +47,11 @@ export async function GET(req: NextRequest) {
     for (let f = 0; ; f += 1000) { const { data: d } = await build(f, f + 999); all.push(...(d ?? [])); if (!d || d.length < 1000) break; }
     return all;
   };
-  const [allEnrs, allSends, camps, replies] = await Promise.all([
-    pageAll((f, t) => { let q2 = db.from("campaign_enrollments").select("campaign_id, status, exit_reason, enrolled_at").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
-    pageAll((f, t) => { let q2 = db.from("campaign_sends").select("campaign_id, channel, status, sent_at, track_token").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
+  const [allEnrs, allSends, camps, replies, allSteps] = await Promise.all([
+    pageAll((f, t) => { let q2 = db.from("campaign_enrollments").select("id, campaign_id, status, exit_reason, enrolled_at, current_step").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
+    pageAll((f, t) => { let q2 = db.from("campaign_sends").select("campaign_id, enrollment_id, step_position, channel, status, sent_at, track_token, edited, generated_by").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
     db.from("campaigns").select("id, name, channel, status").neq("status", "archived").then((r) => r.data ?? []),
+    db.from("campaign_steps").select("campaign_id, position, channel, delay_hours, content_kind").order("position").then((r) => (r.data ?? []) as any[]),
     // Real replies from the message stores (texts back / inbound email after
     // the first send), not exit reasons — see migration 00182.
     db.rpc("campaign_replies", { p_owner: ownerFilter, p_active_only: false }).then((r) => (r.data ?? []) as any[]),
@@ -72,9 +73,50 @@ export async function GET(req: NextRequest) {
     return "other";
   };
   const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  // Reply attribution per step: a reply belongs to the LAST step that had
+  // been sent when it arrived (sends per enrollment, oldest first).
+  const sentByEnr = new Map<string, { pos: number; at: string }[]>();
+  for (const x of allSends as any[]) {
+    if (x.status !== "sent" || !x.sent_at) continue;
+    const arr = sentByEnr.get(x.enrollment_id) ?? [];
+    arr.push({ pos: x.step_position, at: x.sent_at });
+    sentByEnr.set(x.enrollment_id, arr);
+  }
+  const replyStep = new Map<string, number>();
+  for (const [enrId, at] of repliedAt) {
+    const arr = (sentByEnr.get(enrId) ?? []).filter((s) => s.at <= at).sort((a, b) => a.at.localeCompare(b.at));
+    if (arr.length) replyStep.set(enrId, arr[arr.length - 1].pos);
+  }
   const summary = (camps as any[]).map((c) => {
     const es = allEnrs.filter((e: any) => e.campaign_id === c.id);
     const ss = allSends.filter((x: any) => x.campaign_id === c.id);
+    // Per-step funnel. "waitingHere" = active enrollments whose NEXT send is
+    // this step (nothing drafted yet); "leftAfter" = exited with this as the
+    // last step sent (replies excluded — those are the good exits).
+    const steps = allSteps.filter((st) => st.campaign_id === c.id).map((st) => {
+      const pos = st.position as number;
+      const sx = ss.filter((x: any) => x.step_position === pos);
+      const sent = sx.filter((x: any) => x.status === "sent");
+      const ch = st.channel === "email" || st.channel === "sms" ? st.channel : c.channel;
+      const leftAfter: Record<string, number> = {};
+      for (const e of es.filter((e: any) => e.status === "exited" && e.current_step - 1 === pos)) {
+        const b = bucket(e.exit_reason); if (b === "replied") continue; leftAfter[b] = (leftAfter[b] ?? 0) + 1;
+      }
+      return {
+        position: pos, channel: ch, kind: st.content_kind === "prompt" ? "ai" : "written", delayHours: st.delay_hours,
+        reached: new Set(sx.map((x: any) => x.enrollment_id)).size,
+        waitingHere: es.filter((e: any) => e.status === "active" && e.current_step === pos && !sx.some((x: any) => x.enrollment_id === e.id && ["draft", "approved"].includes(x.status))).length,
+        awaiting: sx.filter((x: any) => x.status === "draft").length, scheduled: sx.filter((x: any) => x.status === "approved").length,
+        sent: sent.length, sent7d: sent.filter((x: any) => (x.sent_at ?? "") >= weekAgo).length,
+        failed: sx.filter((x: any) => x.status === "failed").length, skipped: sx.filter((x: any) => x.status === "skipped").length, rejected: sx.filter((x: any) => x.status === "rejected").length,
+        edited: sent.filter((x: any) => x.edited).length,
+        opened: ch === "email" ? sent.filter((x: any) => x.track_token && opened.has(x.track_token)).length : null,
+        clicked: ch === "email" ? sent.filter((x: any) => x.track_token && clicked.has(x.track_token)).length : null,
+        replied: [...replyStep.entries()].filter(([enrId, p]) => p === pos && es.some((e: any) => e.id === enrId)).length,
+        leftAfter,
+        completedAfter: pos === Math.max(...allSteps.filter((s2) => s2.campaign_id === c.id).map((s2) => s2.position)) ? es.filter((e: any) => e.status === "completed").length : null,
+      };
+    });
     const exits: Record<string, number> = {};
     for (const e of es.filter((e: any) => e.status === "exited")) { const b = bucket(e.exit_reason); exits[b] = (exits[b] ?? 0) + 1; }
     const sent = ss.filter((x: any) => x.status === "sent");
@@ -87,6 +129,7 @@ export async function GET(req: NextRequest) {
       failed: ss.filter((x: any) => x.status === "failed").length, skipped: ss.filter((x: any) => x.status === "skipped").length,
       opened: sent.filter((x: any) => x.track_token && opened.has(x.track_token)).length,
       clicked: sent.filter((x: any) => x.track_token && clicked.has(x.track_token)).length,
+      steps,
     };
   }).filter((c) => c.enrolled > 0 || c.status === "active");
 
