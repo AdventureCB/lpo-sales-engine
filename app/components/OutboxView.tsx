@@ -21,7 +21,7 @@ const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US",
  * whole campaign for that deal. Reps see their own; admins can scope.
  */
 interface StepStat {
-  position: number; channel: string; kind: "ai" | "written"; delayHours: number;
+  position: number; channel: string; kind: "ai" | "written"; delayHours: number; autoSend: boolean;
   reached: number; waitingHere: number; awaiting: number; scheduled: number; sent: number; sent7d: number;
   failed: number; skipped: number; rejected: number; edited: number; opened: number | null; clicked: number | null;
   replied: number; leftAfter: Record<string, number>; completedAfter: number | null;
@@ -70,6 +70,9 @@ export function OutboxView() {
     const j = await r.json().catch(() => ({}));
     setBusy(null);
     if (!r.ok || j.error) { setMsg(`⚠ ${j.error ?? `HTTP ${r.status}`}`); return; }
+    // Move the card right away (the refetch below takes a few seconds on a
+    // big queue — the approved draft used to linger under "Awaiting").
+    setData((prev) => prev ? { ...prev, items: prev.items.map((i) => i.id !== item.id ? i : action === "approve" ? { ...i, status: extra.sendNow ? "sent" : "approved", scheduledFor: j.scheduledFor ?? i.scheduledFor, approvedBy: data?.me ?? i.approvedBy, approvedAt: new Date().toISOString(), ...(d ? { subject: d.subject, body: d.body } : {}) } : action === "skip" ? { ...i, status: "skipped" } : action === "redraft" ? { ...i, status: "rejected" } : { ...i, status: "skipped" }) } : prev);
     setMsg(action === "approve" ? (extra.sendNow ? "Sent ✓" : `Approved — sends ${fmt(j.scheduledFor ?? item.scheduledFor)} ✓`) : action === "skip" ? "Step skipped" : action === "reject" ? "Rejected — they're out of this campaign" : action === "redraft" ? "Draft discarded — a new one arrives on the next pass" : "Campaign stopped");
     setTimeout(() => setMsg(null), 4000);
     load();
@@ -154,7 +157,7 @@ export function OutboxView() {
         {msg && <span style={{ fontSize: 13, color: msg.startsWith("⚠") ? "var(--crit)" : "var(--good)" }}>{msg}</span>}
         <Link href="/settings/campaigns" className="btn ghost" style={{ marginLeft: "auto", padding: "6px 12px", fontSize: 13 }}>📣 Campaigns</Link>
       </div>
-      <p className="viewsub">AI-written campaign emails wait here until you approve them (written campaigns send on schedule without stopping here). Approve sends at the scheduled time in the customer's working hours; edit freely first, your edits teach the writer.</p>
+      <p className="viewsub">AI-written campaign messages wait here until you approve them, unless the campaign or that step is set to ⚡ send without approval (written steps always send on schedule without stopping here). Approve sends at the scheduled time in the customer's working hours; edit freely first, your edits teach the writer.</p>
       {err && <p className="viewsub" style={{ color: "var(--crit)" }}>{err}</p>}
       {!data && !err && <p className="viewsub">Loading…</p>}
       {data && (
@@ -226,7 +229,7 @@ export function OutboxView() {
                 let ok = 0;
                 for (const it of pending) {
                   const r = await fetch("/api/campaigns/outbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: it.id, action: "approve", ...(drafts[it.id] ? { subject: drafts[it.id].subject, body: drafts[it.id].body } : {}) }) }).catch(() => null);
-                  if (r?.ok) ok++;
+                  if (r?.ok) { ok++; setData((prev) => prev ? { ...prev, items: prev.items.map((i) => i.id === it.id ? { ...i, status: "approved" } : i) } : prev); }
                 }
                 setBulkBusy(false);
                 setMsg(`Approved ${ok} of ${pending.length} ✓`);
@@ -281,6 +284,7 @@ function StepFunnel({ steps, enrolled }: { steps: StepStat[]; enrolled: number }
               <tr key={s.position}>
                 <td style={{ ...td, textAlign: "left", whiteSpace: "nowrap" }}>
                   <b>Step {s.position + 1}</b> <span style={dim}>{s.channel === "sms" ? "💬" : "✉️"} {s.kind === "ai" ? "AI" : "written"}</span>
+                  {s.kind === "ai" && (s.autoSend ? <span style={{ fontSize: 11, color: "var(--accent)", marginLeft: 6 }} title="AI drafts at this step send on schedule without Outbox approval">⚡ auto</span> : <span style={{ ...dim, fontSize: 11, marginLeft: 6 }} title="AI drafts at this step wait for approval">reviewed</span>)}
                 </td>
                 <td style={{ ...td, textAlign: "left", ...dim }}>{s.position === 0 ? (s.delayHours === 0 ? "on enrollment" : `${fmtDelay(s.delayHours)} after enrollment`) : `${fmtDelay(s.delayHours)} after step ${s.position}`}</td>
                 <td style={{ ...td, ...(s.waitingHere ? {} : dim) }}>{s.waitingHere}</td>

@@ -7,12 +7,12 @@ import { WEB_SIGNAL_LABELS } from "@/lib/web-signal-labels";
 
 interface Step {
   id?: string; delay_hours: number; content_kind: "inline" | "macro" | "prompt"; macro_id: string | null; channel?: "email" | "sms" | null;
-  subject: string; body: string; prompt: string; steering: string; conditions: { skip_if_opened_prev?: boolean; only_if_opened_prev?: boolean };
+  subject: string; body: string; prompt: string; steering: string; conditions: { skip_if_opened_prev?: boolean; only_if_opened_prev?: boolean; auto_send?: boolean };
 }
 interface Campaign {
   id?: string; name: string; channel: "email" | "sms"; mode: "macro" | "ai"; status: string; shared: boolean; owner_email?: string | null;
   trigger: { type: "manual" | "state"; source?: string | null; min_attempts?: number | null; max_contacts?: number | null; min_contacts?: number | null; has_phone?: "yes" | "no" | null; never_texted_us?: boolean | null; min_days_since_created?: number | null; min_days_since_activity?: number | null; hours_since_first_attempt?: number | null; first_attempt_max_days?: number | null; pipeline?: string | null; web_signal?: string | null; web_within_days?: number | null; web_min_count?: number | null; assignment?: "any" | "assigned" | "unassigned" | null; no_campaign_days?: number | null; no_campaign_channel?: "sms" | "email" | null; no_manual_days?: number | null; no_manual_channel?: "sms" | "email" | "any" | null };
-  settings: { window_start?: number; window_end?: number; exit_on_reply?: boolean; stop_on_other_rep?: boolean; pause_on_owner_contact?: boolean; reenroll_after_days?: number; reentry_max?: number; reentry_days?: number };
+  settings: { window_start?: number; window_end?: number; exit_on_reply?: boolean; stop_on_other_rep?: boolean; pause_on_owner_contact?: boolean; reenroll_after_days?: number; reentry_max?: number; reentry_days?: number; auto_send_ai?: boolean };
   campaign_steps?: Step[];
   stats?: { active: number; completed: number; exited: number };
   stepStats?: Record<string, { sent: number; opened: number; clicked: number; replied: number }>;
@@ -216,6 +216,11 @@ export function CampaignsView() {
             <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 13.5 }}><input type="checkbox" checked={c.settings.exit_on_reply ?? true} onChange={(e) => set({ settings: { ...c.settings, exit_on_reply: e.target.checked } })} /> Stop when the customer replies</label>
             <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 13.5 }}><input type="checkbox" checked={c.settings.stop_on_other_rep ?? true} onChange={(e) => set({ settings: { ...c.settings, stop_on_other_rep: e.target.checked } })} /> Stop if another rep contacts them</label>
             <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 13.5 }} title="Checked right before every step sends, not just at entry"><input type="checkbox" checked={c.settings.pause_on_owner_contact ?? true} onChange={(e) => set({ settings: { ...c.settings, pause_on_owner_contact: e.target.checked } })} /> Wait 24h after the owner messages them by hand</label>
+            {canAi && c.mode === "ai" && (
+              <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 13.5, color: c.settings.auto_send_ai ? "var(--accent)" : undefined }} title="Default for every AI step in this campaign; each step can override below. Written steps always send without approval.">
+                <input type="checkbox" checked={!!c.settings.auto_send_ai} onChange={(e) => set({ settings: { ...c.settings, auto_send_ai: e.target.checked || undefined } })} /> ⚡ Send AI steps without Outbox approval
+              </label>
+            )}
           </div>
           <div className="viewsub" style={{ fontSize: 12.5 }}>Fixed for every campaign: max 2 emails and 2 texts per contact per week · the owner's own manual email or text delays the next step by 24h · a Klaviyo-heavy day (2+ opens) delays an email 12h · texts only go to contacts who haven't texted STOP · AI-written messages wait for approval in the Outbox; written steps send on schedule · weekdays only, at the hour the buyer usually opens.</div>
         </div>
@@ -263,7 +268,17 @@ export function CampaignsView() {
                 <div style={{ display: "grid", gap: 6 }}>
                   <textarea className="vmsel" style={{ width: "100%", minHeight: 90, resize: "vertical", fontFamily: "inherit" }} placeholder="What this email should accomplish, roughly — the AI writes it per deal from everything it knows about them." value={s.prompt} onChange={(e) => setStep(i, { prompt: e.target.value })} />
                   <input className="vmsel" style={{ width: "100%" }} placeholder="Steering (optional): tone, length, must-mention, never-say…" value={s.steering} onChange={(e) => setStep(i, { steering: e.target.value })} />
-                  <div style={{ fontSize: 12, color: "var(--text-3)" }}>Written per deal from the profile, calls, notes and signals, in the rep's voice, with the no-AI-tells style rules enforced. Every AI email waits for approval in the Outbox; written steps send on schedule without approval.</div>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, flexWrap: "wrap" }}>
+                    <span style={{ color: "var(--text-3)" }}>Approval:</span>
+                    <select className="vmsel" style={{ width: "auto" }} value={s.conditions.auto_send === true ? "auto" : s.conditions.auto_send === false ? "review" : "inherit"}
+                      onChange={(e) => setStep(i, { conditions: { ...s.conditions, auto_send: e.target.value === "auto" ? true : e.target.value === "review" ? false : undefined } })}>
+                      <option value="inherit">Campaign default ({c.settings.auto_send_ai ? "send without approval" : "wait in the Outbox"})</option>
+                      <option value="auto">⚡ Send without approval</option>
+                      <option value="review">Wait for approval in the Outbox</option>
+                    </select>
+                    {(s.conditions.auto_send ?? c.settings.auto_send_ai) ? <span style={{ color: "var(--accent)" }}>This step's AI drafts send on schedule — nobody reads them first.</span> : <span style={{ color: "var(--text-3)" }}>Drafts wait in the Outbox for the owner or an admin.</span>}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-3)" }}>Written per deal from the profile, calls, notes and signals, in the rep's voice, with the no-AI-tells style rules enforced. Written steps always send on schedule without approval.</div>
                   <PromptPreview prompt={s.prompt} steering={s.steering} campaignName={c.name} stepPosition={i} stepCount={steps.length} channel={s.channel ?? c.channel} campaignId={c.id} trigger={c.trigger} settings={c.settings} />
                 </div>
               )}

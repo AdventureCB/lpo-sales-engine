@@ -50,8 +50,8 @@ export async function GET(req: NextRequest) {
   const [allEnrs, allSends, camps, replies, allSteps] = await Promise.all([
     pageAll((f, t) => { let q2 = db.from("campaign_enrollments").select("id, campaign_id, status, exit_reason, enrolled_at, current_step").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
     pageAll((f, t) => { let q2 = db.from("campaign_sends").select("campaign_id, enrollment_id, step_position, channel, status, sent_at, track_token, edited, generated_by").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
-    db.from("campaigns").select("id, name, channel, status").neq("status", "archived").then((r) => r.data ?? []),
-    db.from("campaign_steps").select("campaign_id, position, channel, delay_hours, content_kind").order("position").then((r) => (r.data ?? []) as any[]),
+    db.from("campaigns").select("id, name, channel, status, settings").neq("status", "archived").then((r) => r.data ?? []),
+    db.from("campaign_steps").select("campaign_id, position, channel, delay_hours, content_kind, conditions").order("position").then((r) => (r.data ?? []) as any[]),
     // Real replies from the message stores (texts back / inbound email after
     // the first send), not exit reasons — see migration 00182.
     db.rpc("campaign_replies", { p_owner: ownerFilter, p_active_only: false }).then((r) => (r.data ?? []) as any[]),
@@ -104,6 +104,7 @@ export async function GET(req: NextRequest) {
       }
       return {
         position: pos, channel: ch, kind: st.content_kind === "prompt" ? "ai" : "written", delayHours: st.delay_hours,
+        autoSend: st.content_kind !== "prompt" || (st.conditions?.auto_send ?? c.settings?.auto_send_ai ?? false) === true,
         reached: new Set(sx.map((x: any) => x.enrollment_id)).size,
         waitingHere: es.filter((e: any) => e.status === "active" && e.current_step === pos && !sx.some((x: any) => x.enrollment_id === e.id && ["draft", "approved"].includes(x.status))).length,
         awaiting: sx.filter((x: any) => x.status === "draft").length, scheduled: sx.filter((x: any) => x.status === "approved").length,

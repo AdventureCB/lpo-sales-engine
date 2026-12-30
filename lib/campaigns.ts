@@ -75,6 +75,9 @@ export interface CampaignSettings {
   // reentry_max times within any reentry_days window (default 1 in 60).
   reentry_max?: number;
   reentry_days?: number;
+  // AI steps send without Outbox approval (Kyle 12/30). Default false — AI
+  // drafts wait for a human unless the campaign (or a step) says otherwise.
+  auto_send_ai?: boolean;
 }
 export interface Campaign {
   id: string; name: string; channel: "email" | "sms"; mode: "macro" | "ai"; status: string;
@@ -83,7 +86,9 @@ export interface Campaign {
 export interface CampaignStep {
   id: string; campaign_id: string; position: number; delay_hours: number;
   content_kind: "inline" | "macro" | "prompt"; macro_id: string | null; subject: string | null; body: string | null;
-  prompt: string | null; steering: string | null; conditions: { skip_if_opened_prev?: boolean; only_if_opened_prev?: boolean };
+  prompt: string | null; steering: string | null;
+  // auto_send: per-step override of settings.auto_send_ai (undefined = inherit).
+  conditions: { skip_if_opened_prev?: boolean; only_if_opened_prev?: boolean; auto_send?: boolean };
   channel?: "email" | "sms" | null; // per-step override (12/29); null = campaign channel
 }
 
@@ -712,15 +717,17 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     if (!body || (ch === "email" && !subject)) { await hold(Date.now() + hours(6), "step has no content"); continue; }
 
     // Written (macro) steps are the rep's own words — they send on schedule
-    // without Outbox approval. AI-written steps always wait for a human
-    // (Kyle 9/24).
-    const autoApprove = generatedBy !== "ai";
+    // without Outbox approval. AI-written steps wait for a human (Kyle 9/24)
+    // unless the step, or failing that the campaign, is marked auto-send
+    // (Kyle 12/30: "confident in step 1, still building confidence in the rest").
+    const aiAutoSend = (step.conditions?.auto_send ?? camp.settings?.auto_send_ai ?? false) === true;
+    const autoApprove = generatedBy !== "ai" || aiAutoSend;
     const { error } = await db.from("campaign_sends").insert({
       enrollment_id: e.id, campaign_id: camp.id, step_id: step.id, step_position: e.current_step, deal_id: deal.id, contact_id: contact?.id ?? null,
       owner_email: owner, channel: ch, to_address: to, subject: ch === "email" ? subject : null, body, generated_by: generatedBy,
       status: autoApprove ? "approved" : "draft", scheduled_for: iso(slotMs),
       ...(aiMeta ? { ai_meta: { ...aiMeta, timing: slot ? { hour: slot.hour, basis: slot.basis, opens: slot.opens } : null } } : {}),
-      ...(autoApprove ? { approved_by: "auto", approved_at: new Date().toISOString() } : {}),
+      ...(autoApprove ? { approved_by: generatedBy === "ai" ? "auto (AI step set to send without approval)" : "auto", approved_at: new Date().toISOString() } : {}),
     });
     if (!error) {
       await db.from("campaign_enrollments").update({ hold_reason: null }).eq("id", e.id);
