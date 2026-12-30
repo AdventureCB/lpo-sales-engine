@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
     for (let f = 0; ; f += 1000) { const { data: d } = await build(f, f + 999); all.push(...(d ?? [])); if (!d || d.length < 1000) break; }
     return all;
   };
-  const [allEnrs, allSends, camps, replies, allSteps] = await Promise.all([
+  const [allEnrs, allSends, camps, allSteps, replies] = await Promise.all([
     pageAll((f, t) => { let q2 = db.from("campaign_enrollments").select("id, campaign_id, status, exit_reason, enrolled_at, current_step").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
     pageAll((f, t) => { let q2 = db.from("campaign_sends").select("campaign_id, enrollment_id, step_position, channel, status, sent_at, track_token, edited, generated_by").range(f, t); if (ownerFilter) q2 = q2.eq("owner_email", ownerFilter); return q2; }),
     db.from("campaigns").select("id, name, channel, status, settings").neq("status", "archived").then((r) => r.data ?? []),
