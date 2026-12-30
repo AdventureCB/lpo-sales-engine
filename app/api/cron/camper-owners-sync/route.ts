@@ -137,7 +137,7 @@ async function upsertOwner(db: any, o: any, version: CamperVersion, items: any[]
 
   const { data: existing } = await db
     .from("camper_owners")
-    .select("id, version, camper_order_at, camper_order_name, address_manual, eligible, eligibility_reason, scan_token")
+    .select("id, version, camper_order_at, camper_order_name, address_manual, contact_manual, eligible, eligibility_reason, scan_token")
     .eq("owner_key", key)
     .maybeSingle();
   const mergedVersion =
@@ -173,9 +173,8 @@ async function upsertOwner(db: any, o: any, version: CamperVersion, items: any[]
   const row: Record<string, unknown> = {
     owner_key: key,
     shopify_customer_id: cust.id ? String(cust.id) : null,
-    name,
-    email,
-    phone: (cust.phone ?? "").trim() || null,
+    // A rep's manual contact fix (Demo Finder "Edit contact") wins over Shopify.
+    ...(existing?.contact_manual ? {} : { name, email, phone: (cust.phone ?? "").trim() || null }),
     version: mergedVersion,
     contact_id: contactId,
     eligible,

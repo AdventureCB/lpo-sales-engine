@@ -162,6 +162,7 @@ export function DemoFinderView({ isAdmin = false }: { isAdmin?: boolean }) {
             origin={origin}
             isAdmin={isAdmin}
             onRemoved={() => setOwners((prev) => (prev ?? []).filter((x) => x.id !== o.id))}
+            onContact={(name, phone, email) => setOwners((prev) => (prev ?? []).map((x) => (x.id === o.id ? { ...x, name, phone, email } : x)))}
             onAddr={(city, state, zip, m) =>
               setOwners((prev) =>
                 (prev ?? [])
@@ -182,12 +183,14 @@ function OwnerCard({
   isAdmin,
   onAddr,
   onRemoved,
+  onContact,
 }: {
   owner: Owner;
   origin: [number, number] | null;
   isAdmin: boolean;
   onAddr: (city: string, state: string, zip: string, m: number | null) => void;
   onRemoved: () => void;
+  onContact: (name: string, phone: string | null, email: string | null) => void;
 }) {
   const [willing, setWilling] = useState(owner.willing);
   const [open, setOpen] = useState(false);
@@ -204,6 +207,28 @@ function OwnerCard({
       .catch((e) => setHistoryErr(String(e)));
   }, [showHistory, history, owner.id]);
   const [editAddr, setEditAddr] = useState(false);
+  // Name / phone / email correction (wrong number from Shopify, new email…).
+  const [editContact, setEditContact] = useState(false);
+  const [cName, setCName] = useState(owner.name);
+  const [cPhone, setCPhone] = useState(owner.phone ?? "");
+  const [cEmail, setCEmail] = useState(owner.email ?? "");
+  const [savingContact, setSavingContact] = useState(false);
+  const saveContact = async () => {
+    setSavingContact(true);
+    const r = await fetch("/api/crm/demo-finder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: owner.id, op: "contact", name: cName, phone: cPhone, email: cEmail }),
+    }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    setSavingContact(false);
+    if (!r?.ok || j.error) { setNote(`⚠ ${j.error ?? "Couldn't save contact"}`); setTimeout(() => setNote(null), 5000); return; }
+    onContact(j.name, j.phone, j.email);
+    setCPhone(j.phone ?? ""); setCEmail(j.email ?? "");
+    setHistory(null); // phone/email changed → re-match the thread next time History opens
+    setEditContact(false);
+    setNote("✓ Contact updated"); setTimeout(() => setNote(null), 4000);
+  };
   const [aCity, setACity] = useState(owner.city ?? "");
   const [aState, setAState] = useState(owner.state ?? "");
   const [aZip, setAZip] = useState(owner.zip ?? "");
@@ -289,7 +314,8 @@ function OwnerCard({
             </button>
           )}
           {owner.shopifyUrl && <a href={owner.shopifyUrl} target="_blank" rel="noreferrer" className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }}>🛍 Shopify →</a>}
-          <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setEditAddr((v) => !v)} title="Customer moved? Update their location">
+          <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => { setEditContact((v) => !v); setEditAddr(false); setOptingOut(false); }} title="Fix their name, phone or email">✏️ Contact</button>
+          <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => { setEditAddr((v) => !v); setEditContact(false); }} title="Customer moved? Update their location">
             ✎ Address
           </button>
           <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setOpen((v) => !v)}>
@@ -310,7 +336,7 @@ function OwnerCard({
               >
                 {willing ? "Unmark" : "⭐ Mark willing"}
               </button>
-              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => { setOptingOut((v) => !v); setEditAddr(false); }} title="They don't want to be asked about demos — removes them from everyone's results">
+              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => { setOptingOut((v) => !v); setEditAddr(false); setEditContact(false); }} title="They don't want to be asked about demos — removes them from everyone's results">
                 🚫 Don&apos;t contact
               </button>
             </>
@@ -350,6 +376,16 @@ function OwnerCard({
           />
           <button className="btn primary" style={{ padding: "6px 12px", fontSize: 13, background: "var(--crit)", borderColor: "var(--crit)" }} onClick={() => void optOut()}>Remove</button>
           <button className="btn ghost" style={{ padding: "6px 10px", fontSize: 13 }} onClick={() => setOptingOut(false)}>Cancel</button>
+        </div>
+      )}
+      {editContact && (
+        <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <input className="vmsel" style={{ width: 180 }} placeholder="Name" value={cName} onChange={(e) => setCName(e.target.value)} autoFocus />
+          <input className="vmsel" style={{ width: 150 }} placeholder="Phone" value={cPhone} onChange={(e) => setCPhone(e.target.value)} inputMode="tel" />
+          <input className="vmsel" style={{ width: 220 }} placeholder="Email" value={cEmail} onChange={(e) => setCEmail(e.target.value)} inputMode="email" />
+          <button className="btn primary" style={{ padding: "6px 12px", fontSize: 13 }} disabled={savingContact || !cName.trim()} onClick={() => void saveContact()}>{savingContact ? "Saving…" : "Save"}</button>
+          <button className="btn ghost" style={{ padding: "6px 10px", fontSize: 13 }} onClick={() => { setEditContact(false); setCName(owner.name); setCPhone(owner.phone ?? ""); setCEmail(owner.email ?? ""); }}>Cancel</button>
+          <span style={{ fontSize: 11.5, color: "var(--text-3)" }}>Shopify's values by default; your edit sticks through future syncs.</span>
         </div>
       )}
       {editAddr && (

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { getSessionUser } from "@/lib/auth";
 import { zipCoords, zip5, milesBetween } from "@/lib/camper-owners";
+import { normalizeEmail, normalizePhone } from "@/lib/identity";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,11 +80,11 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ origin: { zip, lat: origin[0], lng: origin[1] }, radius, count: owners.length, owners });
 }
 
-/** Mark an owner willing / not-willing to demo, opt them out of demo contact, or fix their address. */
+/** Mark an owner willing / not-willing to demo, opt them out of demo contact, fix their address, or fix their name / phone / email. */
 export async function POST(req: NextRequest) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  let body: { id?: string; op?: string; willing?: boolean; note?: string; city?: string; state?: string; zip?: string; optOut?: boolean; reason?: string };
+  let body: { id?: string; op?: string; willing?: boolean; note?: string; city?: string; state?: string; zip?: string; optOut?: boolean; reason?: string; name?: string; phone?: string; email?: string };
   try {
     body = await req.json();
   } catch {
@@ -91,6 +92,23 @@ export async function POST(req: NextRequest) {
   }
   if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
   const db = supabaseAdmin();
+
+  // Manual contact correction (wrong / new number, typo'd email, name) —
+  // marked manual so the Shopify sync never puts the old values back.
+  if (body.op === "contact") {
+    const name = (body.name ?? "").trim().slice(0, 120);
+    if (!name) return NextResponse.json({ error: "name required" }, { status: 400 });
+    const rawPhone = (body.phone ?? "").trim();
+    const phone = rawPhone ? normalizePhone(rawPhone) : null;
+    if (rawPhone && !phone) return NextResponse.json({ error: "that phone number doesn't look dialable (10 digits, or +country code)" }, { status: 400 });
+    const rawEmail = (body.email ?? "").trim();
+    const email = rawEmail ? normalizeEmail(rawEmail) : null;
+    if (rawEmail && !email) return NextResponse.json({ error: "that email doesn't look valid" }, { status: 400 });
+    if (!phone && !email) return NextResponse.json({ error: "keep at least a phone or an email" }, { status: 400 });
+    const { error } = await db.from("camper_owners").update({ name, phone, email, contact_manual: true }).eq("id", body.id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true, name, phone, email });
+  }
 
   // Manual address correction (customer moved) — re-geocode, and mark it
   // manual so the sync never overwrites it with the billing address again.
