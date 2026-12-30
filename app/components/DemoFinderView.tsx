@@ -1,14 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { newOutboundCall } from "./phoneClient";
+import { openChat } from "./chatDockStore";
 
 /**
  * 🏕 Demo Finder — reps type a prospect's area (zip) and get nearby camper
  * owners to ask about hosting/showing a demo. Owner says yes → mark willing
- * (warm). Call via the softphone, text inline, or open their Shopify order to
- * see accessories. V1/V2 badge per owner.
+ * (warm). Call via the softphone, text via the chat dock (full thread, same as
+ * everywhere else), see past texts + emails (History), or open their Shopify
+ * order to see accessories. V1/V2 badge per owner.
  */
+
+interface HistoryItem { id: string; kind: "sms" | "email"; direction: "inbound" | "outbound"; at: string | null; rep: string | null; subject: string | null; body: string; status: string | null }
+
+/** Client-side E.164 (matches lib/identity normalizePhone for US/CA). */
+function e164(phone: string | null): string | null {
+  if (!phone) return null;
+  const d = phone.replace(/\D/g, "");
+  if (d.length === 10) return `+1${d}`;
+  if (d.length === 11 && d.startsWith("1")) return `+${d}`;
+  return phone.trim().startsWith("+") && d.length >= 8 ? `+${d}` : null;
+}
 
 interface Owner {
   id: string;
@@ -178,9 +191,18 @@ function OwnerCard({
 }) {
   const [willing, setWilling] = useState(owner.willing);
   const [open, setOpen] = useState(false);
-  const [texting, setTexting] = useState(false);
-  const [msg, setMsg] = useState("");
   const [note, setNote] = useState<string | null>(null);
+  // Past texts + emails with this owner (lazy — fetched when History opens).
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState<{ items: HistoryItem[]; counts: { sms: number; email: number } } | null>(null);
+  const [historyErr, setHistoryErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!showHistory || history) return;
+    fetch(`/api/crm/demo-finder/history?id=${encodeURIComponent(owner.id)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => setHistory({ items: d.items ?? [], counts: d.counts ?? { sms: 0, email: 0 } }))
+      .catch((e) => setHistoryErr(String(e)));
+  }, [showHistory, history, owner.id]);
   const [editAddr, setEditAddr] = useState(false);
   const [aCity, setACity] = useState(owner.city ?? "");
   const [aState, setAState] = useState(owner.state ?? "");
@@ -219,16 +241,12 @@ function OwnerCard({
     }).catch(() => null);
     if (r?.ok) onRemoved(); else setNote("Couldn't undo — admin only");
   };
-  const sendText = async () => {
-    if (!owner.phone || !msg.trim()) return;
-    const r = await fetch("/api/texts/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ to: owner.phone, body: msg.trim(), contactId: owner.contactId ?? undefined }),
-    }).catch(() => null);
-    setNote(r?.ok ? "✓ Text sent" : "Text failed");
-    if (r?.ok) { setMsg(""); setTexting(false); }
-    setTimeout(() => setNote(null), 4000);
+  // Text = open the messenger window (full thread, media, scheduling) rather
+  // than a one-line composer — reps asked to see the conversation (12/30).
+  const text = () => {
+    const phone = e164(owner.phone);
+    if (!phone) { setNote("No dialable phone on file"); setTimeout(() => setNote(null), 4000); return; }
+    openChat({ phone, name: owner.name });
   };
 
   const saveAddr = async () => {
@@ -264,7 +282,12 @@ function OwnerCard({
         </span>
         <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
           {owner.phone && <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={call}>📞 Call</button>}
-          {owner.phone && <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setTexting((v) => !v)}>💬 Text</button>}
+          {owner.phone && <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={text} title="Open the conversation in the chat dock">💬 Text</button>}
+          {(owner.phone || owner.email) && (
+            <button className={`btn ${showHistory ? "primary" : "ghost"}`} style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setShowHistory((v) => !v)} title="Past texts and emails with this owner">
+              🕘 History{history ? ` (${history.counts.sms + history.counts.email})` : ""}
+            </button>
+          )}
           {owner.shopifyUrl && <a href={owner.shopifyUrl} target="_blank" rel="noreferrer" className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }}>🛍 Shopify →</a>}
           <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setEditAddr((v) => !v)} title="Customer moved? Update their location">
             ✎ Address
@@ -287,7 +310,7 @@ function OwnerCard({
               >
                 {willing ? "Unmark" : "⭐ Mark willing"}
               </button>
-              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => { setOptingOut((v) => !v); setTexting(false); setEditAddr(false); }} title="They don't want to be asked about demos — removes them from everyone's results">
+              <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13, color: "var(--crit)" }} onClick={() => { setOptingOut((v) => !v); setEditAddr(false); }} title="They don't want to be asked about demos — removes them from everyone's results">
                 🚫 Don&apos;t contact
               </button>
             </>
@@ -298,18 +321,19 @@ function OwnerCard({
         {owner.phone ?? "no phone"} {owner.email ? `· ${owner.email}` : ""}
         {owner.orderName ? ` · order ${owner.orderName}${owner.orderAt ? ` (${new Date(owner.orderAt).toLocaleDateString("en-US", { month: "short", year: "numeric" })})` : ""}` : ""}
       </div>
-      {texting && (
-        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-          <input
-            className="vmsel"
-            style={{ flex: 1 }}
-            placeholder={`Text ${owner.name.split(" ")[0]}…`}
-            value={msg}
-            onChange={(e) => setMsg(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void sendText()}
-            autoFocus
-          />
-          <button className="btn primary" style={{ padding: "6px 14px" }} onClick={() => void sendText()} disabled={!msg.trim()}>Send</button>
+      {showHistory && (
+        <div style={{ marginTop: 8, background: "var(--surface-2)", borderRadius: 8, padding: "8px 10px", maxHeight: 360, overflowY: "auto" }}>
+          {historyErr && <div style={{ fontSize: 13, color: "var(--crit)" }}>{historyErr}</div>}
+          {!history && !historyErr && <div style={{ fontSize: 13, color: "var(--text-3)" }}>Loading…</div>}
+          {history && history.items.length === 0 && <div style={{ fontSize: 13, color: "var(--text-3)" }}>No texts or emails with {owner.name.split(" ")[0]} yet.</div>}
+          {history && history.items.length > 0 && (
+            <>
+              <div style={{ fontSize: 11.5, color: "var(--text-3)", marginBottom: 6 }}>
+                {history.counts.sms} text{history.counts.sms === 1 ? "" : "s"} · {history.counts.email} email{history.counts.email === 1 ? "" : "s"} · newest first
+              </div>
+              {history.items.map((h) => <HistoryRow key={h.id} item={h} who={owner.name.split(" ")[0]} />)}
+            </>
+          )}
         </div>
       )}
       {optingOut && (
@@ -352,6 +376,32 @@ function OwnerCard({
           {owner.items.length === 0 && <div style={{ fontSize: 13, color: "var(--text-3)" }}>No line items stored.</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+
+function HistoryRow({ item, who }: { item: HistoryItem; who: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const inbound = item.direction === "inbound";
+  const when = item.at ? new Date(item.at).toLocaleString("en-US", { month: "short", day: "numeric", year: new Date(item.at).getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+  const body = (item.body ?? "").replace(/\s+/g, " ").trim();
+  const long = body.length > 220;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "20px 1fr", gap: 8, padding: "5px 0", borderTop: "1px solid var(--border-soft)", fontSize: 13 }}>
+      <span title={item.kind === "sms" ? "Text" : "Email"} style={{ lineHeight: "18px" }}>{item.kind === "sms" ? "💬" : "✉️"}</span>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", color: "var(--text-3)", fontSize: 12 }}>
+          <b style={{ color: inbound ? "var(--good, #3aa76d)" : "var(--text-2)" }}>{inbound ? `${who} →` : `${item.rep ?? "us"} →`}</b>
+          <span>{when}</span>
+          {item.status === "failed" && <span style={{ color: "var(--crit)" }}>failed</span>}
+        </div>
+        {item.subject && <div style={{ fontWeight: 600 }}>{item.subject}</div>}
+        <div style={{ color: "var(--text-2)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+          {expanded || !long ? body : `${body.slice(0, 220)}…`}
+          {long && <button className="btn ghost" style={{ padding: "0 6px", fontSize: 12, marginLeft: 6 }} onClick={() => setExpanded((v) => !v)}>{expanded ? "less" : "more"}</button>}
+        </div>
+      </div>
     </div>
   );
 }
