@@ -28,18 +28,21 @@ export async function GET(req: NextRequest) {
   const parseDay = (v: string | null, end: boolean) => { if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null; const t = Date.parse(`${v}T${end ? "23:59:59.999" : "00:00:00"}Z`); return Number.isFinite(t) ? t : null; };
   const winFrom = parseDay(url.searchParams.get("from"), false);
   const winTo = parseDay(url.searchParams.get("to"), true);
-  let q = db
-    .from("campaign_sends")
-    .select("id, enrollment_id, campaign_id, step_position, deal_id, contact_id, owner_email, channel, to_address, subject, body, generated_by, ai_meta, status, scheduled_for, approved_by, approved_at, edited, sent_at, error, created_at, campaigns ( name, mode ), crm_deals ( title, truck_model, crm_stages ( name ) ), crm_contacts ( name )")
-    .in("status", ["draft", "approved", "sent", "failed", "skipped"])
-    .gt("created_at", new Date(Date.now() - 14 * 86_400_000).toISOString())
-    .order("status")
-    .order("scheduled_for")
-    .limit(300);
-  if (!isAdmin || scope === "mine") q = q.eq("owner_email", user.email);
-  else if (scope.startsWith("rep:")) q = q.eq("owner_email", scope.slice(4));
-  const { data, error } = await q;
+  // Queue = everything still waiting (draft/approved), however old — a draft
+  // nobody approved for 15 days is still owed, and hiding it made the nav
+  // pill say 99+ while the page said 0 (Kyle 12/31: 939 drafts from Oct–Dec
+  // sat invisible). History (sent/failed/skipped) stays a 14-day window.
+  const SEL = "id, enrollment_id, campaign_id, step_position, deal_id, contact_id, owner_email, channel, to_address, subject, body, generated_by, ai_meta, status, scheduled_for, approved_by, approved_at, edited, sent_at, error, created_at, campaigns ( name, mode ), crm_deals ( title, truck_model, crm_stages ( name ) ), crm_contacts ( name )";
+  const scoped = (q2: any) => (!isAdmin || scope === "mine") ? q2.eq("owner_email", user.email) : scope.startsWith("rep:") ? q2.eq("owner_email", scope.slice(4)) : q2;
+  const queue: any[] = [];
+  for (let f = 0; ; f += 1000) {
+    const { data: d, error } = await scoped(db.from("campaign_sends").select(SEL).in("status", ["draft", "approved"]).order("scheduled_for").range(f, f + 999));
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    queue.push(...(d ?? [])); if (!d || d.length < 1000) break;
+  }
+  const { data: hist, error } = await scoped(db.from("campaign_sends").select(SEL).in("status", ["sent", "failed", "skipped"]).gt("created_at", new Date(Date.now() - 14 * 86_400_000).toISOString()).order("sent_at", { ascending: false, nullsFirst: false }).limit(300));
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const data = [...queue, ...(hist ?? [])];
   const enrollmentIds = [...new Set((data ?? []).map((s: any) => s.enrollment_id))];
   const { data: enrs } = enrollmentIds.length
     ? await db.from("campaign_enrollments").select("id, current_step, hold_reason, status").in("id", enrollmentIds)

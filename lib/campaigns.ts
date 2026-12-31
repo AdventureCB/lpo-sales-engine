@@ -514,10 +514,35 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
   const horizon = iso(Date.now() + hours(DRAFT_AHEAD_H));
   const { data: camps } = await db.from("campaigns").select("id, status");
   const SELECT = "*, campaigns ( * ), crm_deals ( id, status, owner_email, owner_pipedrive_id, title, truck_model, crm_contacts ( id, name, first_name, last_name, emails, phones, tz_offset, dnc, sms_consent, email_unsub ) )";
-  const perCamp = await Promise.all(((camps ?? []) as any[]).map((c) =>
-    db.from("campaign_enrollments").select(SELECT).eq("status", "active").eq("campaign_id", c.id).lte("next_step_at", horizon).order("next_step_at").limit(c.status === "active" ? PER_CAMPAIGN_FETCH : 50)
-  ));
-  const enrs = perCamp.flatMap((r) => (r.data ?? []) as any[]);
+  // Rows whose current step is already drafted/queued are skipped AS WE READ,
+  // page by page, not after one fixed-size read: with 700 un-approved drafts
+  // at the front of the No-Phone drip, the first 150 due rows were all
+  // pending and every pass checked 0 / drafted 0 for two weeks (12/16–12/31)
+  // while 880 due enrollments sat behind them.
+  const pendingKeys = async (rows: any[]) => {
+    const keys = new Set<string>();
+    const ids = rows.map((e) => e.id);
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data: pend } = await db.from("campaign_sends").select("enrollment_id, step_position").in("enrollment_id", ids.slice(i, i + 300)).in("status", ["draft", "approved"]);
+      for (const p of pend ?? []) keys.add(`${p.enrollment_id}:${p.step_position}`);
+    }
+    return keys;
+  };
+  const readyFor = async (c: { id: string; status: string }) => {
+    const want = c.status === "active" ? PER_CAMPAIGN_FETCH : 50;
+    const ready: any[] = [];
+    for (let page = 0; page < 10 && ready.length < want; page++) {
+      const { data } = await db.from("campaign_enrollments").select(SELECT).eq("status", "active").eq("campaign_id", c.id).lte("next_step_at", horizon).order("next_step_at").order("id").range(page * want, page * want + want - 1);
+      const rows = (data ?? []) as any[];
+      if (!rows.length) break;
+      const pend = await pendingKeys(rows);
+      for (const e of rows) if (!pend.has(`${e.id}:${e.current_step}`)) ready.push(e);
+      if (rows.length < want) break;
+    }
+    return ready.slice(0, want);
+  };
+  const perCamp = await Promise.all(((camps ?? []) as any[]).map(readyFor));
+  const enrs = perCamp.flat();
   // Per-pass caches: steps per campaign, rep names, owner email by Pipedrive id
   // (every enrollment used to re-read all three).
   const stepsByCamp = new Map<string, CampaignStep[]>();
@@ -543,24 +568,12 @@ export async function advanceEnrollments(db: SupabaseClient, opts: { deadline?: 
     if (!ownerByPd.has(deal.owner_pipedrive_id)) ownerByPd.set(deal.owner_pipedrive_id, await dealOwnerEmail(db, deal));
     return ownerByPd.get(deal.owner_pipedrive_id) ?? null;
   };
-  // Enrollments whose current step is already drafted/queued have nothing to
-  // do until that send goes out — skip them up front (one query) instead of
-  // running the reply/manual-send checks on each. 267 such rows from one big
-  // campaign filled the 200-row window every pass and starved the others
-  // (Re-engage sat undrafted, 10/26).
-  const pendingEnr = new Set<string>();
-  {
-    const ids = ((enrs ?? []) as any[]).map((e) => e.id);
-    for (let i = 0; i < ids.length; i += 300) {
-      const { data: pend } = await db.from("campaign_sends").select("enrollment_id, step_position").in("enrollment_id", ids.slice(i, i + 300)).in("status", ["draft", "approved"]);
-      for (const p of pend ?? []) pendingEnr.add(`${p.enrollment_id}:${p.step_position}`);
-    }
-  }
   // Interleave campaigns (round-robin by campaign, each in due order) so a big
   // fast macro campaign can't consume the whole time budget while an AI
-  // campaign's people wait behind it (Re-engage, 10/26).
+  // campaign's people wait behind it (Re-engage, 10/26). Already-drafted rows
+  // were dropped in readyFor above (267 of them filled the window, 10/26).
   const byCamp = new Map<string, any[]>();
-  for (const e of ((enrs ?? []) as any[]).filter((x) => !pendingEnr.has(`${x.id}:${x.current_step}`))) {
+  for (const e of enrs) {
     (byCamp.get(e.campaign_id) ?? byCamp.set(e.campaign_id, []).get(e.campaign_id)!).push(e);
   }
   const queues = [...byCamp.values()];

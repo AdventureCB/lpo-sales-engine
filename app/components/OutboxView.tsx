@@ -14,6 +14,7 @@ interface Item {
 }
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
+const ageDays = (iso: string) => Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
 
 /**
  * 📬 Outbox — every campaign send waits here for a human. Approve (at its
@@ -53,6 +54,7 @@ export function OutboxView() {
   // Summary rows expand to a per-step funnel (▸ chevron; row click still filters).
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [shown, setShown] = useState(60); // pending cards rendered at once (each is an editor)
   const [err, setErr] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { subject: string; body: string }>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -117,6 +119,7 @@ export function OutboxView() {
           {item.stage && <span className="chip stage" style={{ fontSize: 11.5 }}>{item.stage}</span>}
           {data?.isAdmin && data.scope !== "mine" && <span style={{ fontSize: 12, color: "var(--text-2)" }}>from {item.owner.split("@")[0]}</span>}
           {item.repliedAt && <span style={{ fontSize: 12, color: "var(--good)", fontWeight: 600 }}>↩ replied {fmt(item.repliedAt)}</span>}
+          {item.status === "draft" && ageDays(item.createdAt) >= 7 && <span title="Drafted from the deal as it was then — the wording may be out of date. Redraft to rewrite it from today's deal, or skip the step." style={{ fontSize: 11.5, color: "var(--warn, #b7791f)", fontWeight: 600 }}>⏳ drafted {ageDays(item.createdAt)}d ago</span>}
           <span style={{ marginLeft: "auto", fontSize: 12.5, color: item.status === "failed" ? "var(--crit)" : "var(--text-3)" }}>
             {item.status === "sent" ? `sent ${fmt(item.sentAt)}` : item.status === "failed" ? `failed: ${item.error}` : item.status === "skipped" ? `skipped${item.error ? ` — ${item.error}` : ""}` : `scheduled ${fmt(item.scheduledFor)}`}
             {item.edited ? " · edited" : ""}
@@ -267,10 +270,31 @@ export function OutboxView() {
                 setMsg(`Approved ${ok} of ${pending.length} ✓`);
                 load();
               }}>{bulkBusy ? "Approving…" : `✓ Approve all ${pending.length}${filterActive ? " in this campaign" : ""}`}</button>
+              {(() => {
+                const scopeLabel = filterActive ? ` in "${campaignOptions.find((c) => c.id === campaignFilter)?.name}"` : "";
+                const aiPending = pending.filter((i) => i.generatedBy === "ai");
+                const run = async (ids: string[], action: "redraft" | "skip", verb: string) => {
+                  setBulkBusy(true);
+                  let ok = 0;
+                  for (const id of ids) {
+                    const r = await fetch("/api/campaigns/outbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action }) }).catch(() => null);
+                    if (r?.ok) { ok++; setData((prev) => prev ? { ...prev, items: prev.items.map((i) => i.id === id ? { ...i, status: action === "skip" ? "skipped" : "rejected" } : i) } : prev); }
+                  }
+                  setBulkBusy(false);
+                  setMsg(`${verb} ${ok} of ${ids.length} ✓`);
+                  load();
+                };
+                return (
+                  <>
+                    {aiPending.length > 1 && <button className="btn ghost" style={{ padding: "5px 12px", fontSize: 13 }} disabled={bulkBusy} title="Throw these AI drafts away; the engine rewrites each from the deal as it is today (same step, new wording). Written steps are left alone." onClick={() => { if (confirm(`Redraft all ${aiPending.length} AI drafts${scopeLabel}? Each is rewritten from today's deal on the engine's next pass and comes back here for approval.`)) run(aiPending.map((i) => i.id), "redraft", "Redrafting"); }}>↻ Redraft all {aiPending.length}</button>}
+                    <button className="btn ghost" style={{ padding: "5px 12px", fontSize: 13 }} disabled={bulkBusy} title="Don't send these; each person moves on to the next step of their campaign." onClick={() => { if (confirm(`Skip all ${pending.length} drafts${scopeLabel}? Nothing is sent for this step; each person moves on to their next step.`)) run(pending.map((i) => i.id), "skip", "Skipped"); }}>⤼ Skip all {pending.length}</button>
+                  </>
+                );
+              })()}
               <span style={{ fontSize: 12, color: "var(--text-3)" }}>Approving on a rep&apos;s behalf sends from their account; your name is recorded as the approver.</span>
             </div>
           )}
-          {view === "pending" && (pending.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>{filterActive ? "Nothing waiting in this campaign." : "Nothing waiting. 🎉 Written (macro) campaigns skip approval and go straight to Scheduled."}</div> : pending.map((i) => card(i, true)))}
+          {view === "pending" && (pending.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>{filterActive ? "Nothing waiting in this campaign." : "Nothing waiting. 🎉 Written (macro) campaigns skip approval and go straight to Scheduled."}</div> : <>{pending.slice(0, shown).map((i) => card(i, true))}{pending.length > shown && <button className="btn ghost" style={{ padding: "6px 14px" }} onClick={() => setShown((n) => n + 60)}>Show more — {pending.length - shown} more waiting</button>}</>)}
           {view === "scheduled" && (approved.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing scheduled{filterActive ? " in this campaign" : ""}.</div> : approved.map((i) => card(i, false)))}
           {view === "sent" && (recent.length === 0 ? <div className="viewsub" style={{ marginTop: 0 }}>Nothing sent in the last 14 days{filterActive ? " in this campaign" : ""}.</div> : recent.map((i) => card(i, false)))}
         </>
